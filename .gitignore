@@ -1,0 +1,14 @@
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.local
+node_modules/
+.vercel/
+__pycache__/
+*.pyc
+
+# berkas database besar yang diunduh sendiri (jangan di-commit)
+data/NaturalCompounds_COCONUT.csv
+data/COCONUT_cleaned.csv
+results/

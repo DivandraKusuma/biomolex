@@ -1,0 +1,483 @@
+{
+  "generated": "2026-12-01",
+  "dataset": {
+    "n_raw_rows": 2323,
+    "n_compounds": 1284,
+    "n_train": 1028,
+    "n_test": 256,
+    "n_scaffolds": 392
+  },
+  "cv_folds": [
+    {
+      "fold": 1,
+      "R2": 0.457,
+      "MAE": 0.583,
+      "RMSE": 0.7946
+    },
+    {
+      "fold": 2,
+      "R2": 0.6958,
+      "MAE": 0.4999,
+      "RMSE": 0.6648
+    },
+    {
+      "fold": 3,
+      "R2": 0.6486,
+      "MAE": 0.527,
+      "RMSE": 0.6953
+    },
+    {
+      "fold": 4,
+      "R2": 0.6536,
+      "MAE": 0.4742,
+      "RMSE": 0.6297
+    },
+    {
+      "fold": 5,
+      "R2": 0.7289,
+      "MAE": 0.4335,
+      "RMSE": 0.5454
+    }
+  ],
+  "cv_mean": {
+    "R2": 0.6368,
+    "MAE": 0.5035,
+    "RMSE": 0.666
+  },
+  "cv_sd": {
+    "R2": 0.1057,
+    "MAE": 0.0562,
+    "RMSE": 0.0912
+  },
+  "cv_pooled": {
+    "R2": 0.6594,
+    "MAE": 0.5036,
+    "RMSE": 0.6711
+  },
+  "test_web": {
+    "R2": 0.7305,
+    "MAE": 0.4485,
+    "RMSE": 0.6059
+  },
+  "test_notebook": {
+    "R2": 0.7287,
+    "MAE": 0.4433,
+    "RMSE": 0.6079
+  },
+  "rmse_ci95": [
+    0.5353,
+    0.6761
+  ],
+  "applicability_domain": [
+    {
+      "kepercayaan": "sedang",
+      "rentang": "0.3-0.5",
+      "n": 1,
+      "MAE": 0.8374,
+      "RMSE": 0.8374
+    },
+    {
+      "kepercayaan": "tinggi",
+      "rentang": "0.5-0.7",
+      "n": 69,
+      "MAE": 0.6427,
+      "RMSE": 0.82
+    },
+    {
+      "kepercayaan": "tinggi",
+      "rentang": "0.7-1.0",
+      "n": 186,
+      "MAE": 0.3744,
+      "RMSE": 0.5021
+    }
+  ],
+  "sd_bins": [
+    {
+      "lo": 0.0,
+      "hi": 0.3,
+      "n": 0,
+      "rmse": 0.9,
+      "estimated": true
+    },
+    {
+      "lo": 0.3,
+      "hi": 0.5,
+      "n": 1,
+      "rmse": 0.9,
+      "estimated": true
+    },
+    {
+      "lo": 0.5,
+      "hi": 0.7,
+      "n": 69,
+      "rmse": 0.82
+    },
+    {
+      "lo": 0.7,
+      "hi": 1.01,
+      "n": 186,
+      "rmse": 0.5021
+    }
+  ],
+  "support_vectors": 1014,
+  "project_sglt2": {
+    "synced_on": "2026-12-01",
+    "model_comparison": [
+      {
+        "model": "Multi-FP + MinMax-SVR (Final)",
+        "features": "Multi-FP (6.311)",
+        "R2": 0.729,
+        "MAE": 0.443,
+        "RMSE": 0.608,
+        "ci_low": 0.5353,
+        "ci_high": 0.6761,
+        "is_primary": true
+      },
+      {
+        "model": "SVR-Tanimoto",
+        "features": "Morgan-bit (2.048)",
+        "R2": 0.721,
+        "MAE": 0.435,
+        "RMSE": 0.617,
+        "ci_low": 0.535,
+        "ci_high": 0.698,
+        "is_primary": false
+      },
+      {
+        "model": "Random Forest",
+        "features": "Morgan-bit (2.048)",
+        "R2": 0.714,
+        "MAE": 0.446,
+        "RMSE": 0.625,
+        "ci_low": 0.546,
+        "ci_high": 0.701,
+        "is_primary": false
+      },
+      {
+        "model": "XGBoost",
+        "features": "Morgan-bit (2.048)",
+        "R2": 0.704,
+        "MAE": 0.465,
+        "RMSE": 0.635,
+        "ci_low": 0.562,
+        "ci_high": 0.711,
+        "is_primary": false
+      },
+      {
+        "model": "LightGBM",
+        "features": "Morgan-bit (2.048)",
+        "R2": 0.701,
+        "MAE": 0.476,
+        "RMSE": 0.638,
+        "ci_low": 0.563,
+        "ci_high": 0.717,
+        "is_primary": false
+      },
+      {
+        "model": "Tanimoto NN",
+        "features": "Morgan-bit (2.048)",
+        "R2": 0.409,
+        "MAE": 0.615,
+        "RMSE": 0.897,
+        "ci_low": 0.779,
+        "ci_high": 1.013,
+        "is_primary": false
+      }
+    ],
+    "ablation_cv": [
+      {
+        "rank": 1,
+        "features": "Multi-FP",
+        "model": "SVR",
+        "R2": 0.605,
+        "MAE": 0.516,
+        "RMSE": 0.685
+      },
+      {
+        "rank": 2,
+        "features": "Multi-FP",
+        "model": "LGBM",
+        "R2": 0.595,
+        "MAE": 0.529,
+        "RMSE": 0.694
+      },
+      {
+        "rank": 3,
+        "features": "Multi-FP",
+        "model": "XGB",
+        "R2": 0.585,
+        "MAE": 0.536,
+        "RMSE": 0.703
+      },
+      {
+        "rank": 4,
+        "features": "Morgan-count",
+        "model": "SVR",
+        "R2": 0.562,
+        "MAE": 0.551,
+        "RMSE": 0.726
+      },
+      {
+        "rank": 5,
+        "features": "Morgan-bit",
+        "model": "SVR",
+        "R2": 0.559,
+        "MAE": 0.553,
+        "RMSE": 0.729
+      },
+      {
+        "rank": 6,
+        "features": "Morgan-count + desc",
+        "model": "XGB",
+        "R2": 0.557,
+        "MAE": 0.556,
+        "RMSE": 0.731
+      },
+      {
+        "rank": 7,
+        "features": "Morgan-bit",
+        "model": "LGBM",
+        "R2": 0.556,
+        "MAE": 0.559,
+        "RMSE": 0.732
+      },
+      {
+        "rank": 8,
+        "features": "Morgan-count",
+        "model": "LGBM",
+        "R2": 0.545,
+        "MAE": 0.566,
+        "RMSE": 0.737
+      },
+      {
+        "rank": 9,
+        "features": "Multi-FP",
+        "model": "RF",
+        "R2": 0.54,
+        "MAE": 0.571,
+        "RMSE": 0.741
+      },
+      {
+        "rank": 10,
+        "features": "Morgan-count + desc",
+        "model": "LGBM",
+        "R2": 0.549,
+        "MAE": 0.562,
+        "RMSE": 0.741
+      },
+      {
+        "rank": 11,
+        "features": "RDKit-desc",
+        "model": "XGB",
+        "R2": 0.548,
+        "MAE": 0.572,
+        "RMSE": 0.744
+      },
+      {
+        "rank": 12,
+        "features": "RDKit-desc",
+        "model": "LGBM",
+        "R2": 0.541,
+        "MAE": 0.576,
+        "RMSE": 0.75
+      },
+      {
+        "rank": 13,
+        "features": "Morgan-count",
+        "model": "XGB",
+        "R2": 0.525,
+        "MAE": 0.577,
+        "RMSE": 0.754
+      },
+      {
+        "rank": 14,
+        "features": "Morgan-bit",
+        "model": "XGB",
+        "R2": 0.526,
+        "MAE": 0.575,
+        "RMSE": 0.755
+      },
+      {
+        "rank": 15,
+        "features": "Morgan-count + desc",
+        "model": "RF",
+        "R2": 0.525,
+        "MAE": 0.578,
+        "RMSE": 0.761
+      },
+      {
+        "rank": 16,
+        "features": "RDKit-desc",
+        "model": "RF",
+        "R2": 0.498,
+        "MAE": 0.606,
+        "RMSE": 0.785
+      },
+      {
+        "rank": 17,
+        "features": "Morgan-count",
+        "model": "RF",
+        "R2": 0.446,
+        "MAE": 0.606,
+        "RMSE": 0.813
+      },
+      {
+        "rank": 18,
+        "features": "Morgan-bit",
+        "model": "RF",
+        "R2": 0.446,
+        "MAE": 0.605,
+        "RMSE": 0.816
+      }
+    ],
+    "multiseed": {
+      "rows": [
+        {
+          "seed": 42,
+          "config": "Baseline",
+          "n_test": 256,
+          "R2": 0.7208,
+          "MAE": 0.435,
+          "RMSE": 0.6167
+        },
+        {
+          "seed": 42,
+          "config": "Final",
+          "n_test": 256,
+          "R2": 0.7287,
+          "MAE": 0.4433,
+          "RMSE": 0.6079
+        },
+        {
+          "seed": 43,
+          "config": "Baseline",
+          "n_test": 256,
+          "R2": 0.721,
+          "MAE": 0.436,
+          "RMSE": 0.6149
+        },
+        {
+          "seed": 43,
+          "config": "Final",
+          "n_test": 256,
+          "R2": 0.7691,
+          "MAE": 0.42,
+          "RMSE": 0.5594
+        },
+        {
+          "seed": 44,
+          "config": "Baseline",
+          "n_test": 256,
+          "R2": 0.5164,
+          "MAE": 0.5095,
+          "RMSE": 0.7112
+        },
+        {
+          "seed": 44,
+          "config": "Final",
+          "n_test": 256,
+          "R2": 0.4553,
+          "MAE": 0.5392,
+          "RMSE": 0.7548
+        },
+        {
+          "seed": 45,
+          "config": "Baseline",
+          "n_test": 256,
+          "R2": 0.7149,
+          "MAE": 0.4642,
+          "RMSE": 0.6053
+        },
+        {
+          "seed": 45,
+          "config": "Final",
+          "n_test": 256,
+          "R2": 0.7306,
+          "MAE": 0.4509,
+          "RMSE": 0.5885
+        },
+        {
+          "seed": 46,
+          "config": "Baseline",
+          "n_test": 256,
+          "R2": 0.6419,
+          "MAE": 0.4864,
+          "RMSE": 0.6583
+        },
+        {
+          "seed": 46,
+          "config": "Final",
+          "n_test": 256,
+          "R2": 0.6925,
+          "MAE": 0.4582,
+          "RMSE": 0.6101
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "R2_mean": 0.663,
+          "R2_sd": 0.0885,
+          "MAE_mean": 0.4662,
+          "MAE_sd": 0.0323,
+          "RMSE_mean": 0.6413,
+          "RMSE_sd": 0.0441
+        },
+        "final": {
+          "R2_mean": 0.6752,
+          "R2_sd": 0.1259,
+          "MAE_mean": 0.4623,
+          "MAE_sd": 0.0453,
+          "RMSE_mean": 0.6241,
+          "RMSE_sd": 0.0758
+        }
+      }
+    },
+    "cv_models": [
+      {
+        "model": "SVR-Tanimoto",
+        "R2_mean": 0.5586,
+        "R2_sd": 0.1106,
+        "MAE_mean": 0.5533,
+        "MAE_sd": 0.0427,
+        "RMSE_mean": 0.7292,
+        "RMSE_sd": 0.073
+      },
+      {
+        "model": "LightGBM",
+        "R2_mean": 0.5565,
+        "R2_sd": 0.116,
+        "MAE_mean": 0.559,
+        "MAE_sd": 0.0668,
+        "RMSE_mean": 0.732,
+        "RMSE_sd": 0.1032
+      },
+      {
+        "model": "XGBoost",
+        "R2_mean": 0.5321,
+        "R2_sd": 0.1192,
+        "MAE_mean": 0.5731,
+        "MAE_sd": 0.0637,
+        "RMSE_mean": 0.7509,
+        "RMSE_sd": 0.0863
+      },
+      {
+        "model": "Random Forest",
+        "R2_mean": 0.446,
+        "R2_sd": 0.153,
+        "MAE_mean": 0.6044,
+        "MAE_sd": 0.0784,
+        "RMSE_mean": 0.8158,
+        "RMSE_sd": 0.109
+      },
+      {
+        "model": "Tanimoto NN",
+        "R2_mean": 0.1924,
+        "R2_sd": 0.2218,
+        "MAE_mean": 0.7088,
+        "MAE_sd": 0.1144,
+        "RMSE_mean": 0.9875,
+        "RMSE_sd": 0.1485
+      }
+    ]
+  }
+}

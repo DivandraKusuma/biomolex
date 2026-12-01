@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 420" role="img" aria-label="Ilustrasi jaringan molekul dan untai DNA">
+<defs>
+  <radialGradient id="glow" cx="50%" cy="45%" r="60%">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".30"/>
+    <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="atomA" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".95"/><stop offset="1" stop-color="#D9CCFF" stop-opacity=".85"/>
+  </linearGradient>
+  <linearGradient id="atomB" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#9FE8D4" stop-opacity=".95"/><stop offset="1" stop-color="#3FBF9E" stop-opacity=".9"/>
+  </linearGradient>
+  <linearGradient id="atomC" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#FFD79A" stop-opacity=".95"/><stop offset="1" stop-color="#F2A33C" stop-opacity=".9"/>
+  </linearGradient>
+  <linearGradient id="helix" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".55"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".16"/>
+  </linearGradient>
+  <filter id="blur1"><feGaussianBlur stdDeviation="9"/></filter>
+</defs>
+
+<ellipse cx="258" cy="190" rx="215" ry="175" fill="url(#glow)"/>
+
+<!-- untai DNA samar di belakang -->
+<g opacity=".5" filter="url(#blur1)">
+  <path d="M96 20 C 160 78, 160 140, 96 198 C 32 256, 32 318, 96 400"
+        stroke="url(#helix)" stroke-width="7" fill="none" stroke-linecap="round"/>
+  <path d="M172 20 C 108 78, 108 140, 172 198 C 236 256, 236 318, 172 400"
+        stroke="url(#helix)" stroke-width="7" fill="none" stroke-linecap="round"/>
+</g>
+<g stroke="#FFFFFF" stroke-opacity=".30" stroke-width="3" stroke-linecap="round">
+  <line x1="106" y1="56" x2="162" y2="56"/><line x1="124" y1="100" x2="146" y2="100"/>
+  <line x1="106" y1="150" x2="162" y2="150"/><line x1="98" y1="206" x2="168" y2="206"/>
+  <line x1="78" y1="258" x2="190" y2="258"/><line x1="62" y1="310" x2="206" y2="310"/>
+  <line x1="74" y1="360" x2="194" y2="360"/>
+</g>
+
+<!-- rangka molekul heksagonal -->
+<g stroke="#FFFFFF" stroke-opacity=".62" stroke-width="3.5" fill="none" stroke-linejoin="round">
+  <path d="M300 118 L352 92 L404 118 L404 174 L352 200 L300 174 Z"/>
+  <path d="M404 174 L456 200 L456 256"/>
+  <path d="M300 174 L254 206 L254 262"/>
+  <path d="M352 200 L352 258 L404 288"/>
+  <path d="M254 262 L300 292 L352 258"/>
+  <path d="M352 92 L352 42"/>
+  <path d="M456 256 L404 288 L404 338"/>
+  <path d="M300 292 L300 344"/>
+</g>
+
+<!-- atom -->
+<g>
+  <circle cx="300" cy="118" r="13" fill="url(#atomA)"/>
+  <circle cx="352" cy="92"  r="11" fill="url(#atomA)"/>
+  <circle cx="404" cy="118" r="13" fill="url(#atomB)"/>
+  <circle cx="404" cy="174" r="11" fill="url(#atomA)"/>
+  <circle cx="352" cy="200" r="15" fill="url(#atomC)"/>
+  <circle cx="300" cy="174" r="11" fill="url(#atomA)"/>
+  <circle cx="456" cy="200" r="10" fill="url(#atomA)"/>
+  <circle cx="456" cy="256" r="13" fill="url(#atomB)"/>
+  <circle cx="254" cy="206" r="10" fill="url(#atomA)"/>
+  <circle cx="254" cy="262" r="13" fill="url(#atomC)"/>
+  <circle cx="352" cy="258" r="11" fill="url(#atomA)"/>
+  <circle cx="300" cy="292" r="14" fill="url(#atomA)"/>
+  <circle cx="404" cy="288" r="11" fill="url(#atomB)"/>
+  <circle cx="352" cy="42"  r="9"  fill="url(#atomA)"/>
+  <circle cx="404" cy="338" r="9"  fill="url(#atomA)"/>
+  <circle cx="300" cy="344" r="10" fill="url(#atomC)"/>
+</g>
+
+<!-- partikel kecil -->
+<g fill="#FFFFFF">
+  <circle cx="214" cy="104" r="3.5" opacity=".75"/>
+  <circle cx="470" cy="128" r="2.8" opacity=".6"/>
+  <circle cx="232" cy="352" r="3.2" opacity=".65"/>
+  <circle cx="486" cy="330" r="4" opacity=".5"/>
+  <circle cx="190" cy="268" r="2.4" opacity=".55"/>
+  <circle cx="438" cy="60" r="3" opacity=".5"/>
+  <circle cx="268" cy="54" r="2.6" opacity=".6"/>
+</g>
+</svg>

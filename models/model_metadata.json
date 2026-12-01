@@ -1,0 +1,20 @@
+{
+  "target": "SGLT2 human (CHEMBL3884)",
+  "endpoint": "pIC50 = 9 - log10(IC50 nM)",
+  "main_model": "SVR-Tanimoto",
+  "n_train": 1028,
+  "n_test": 256,
+  "seed": 42,
+  "test_performance_main": {
+    "R2": 0.721,
+    "MAE": 0.435,
+    "RMSE": 0.617
+  },
+  "libraries": {
+    "python": "3.14.5",
+    "rdkit": "2026.09.2",
+    "sklearn": "1.8.0",
+    "xgboost": "3.4.1",
+    "lightgbm": "4.7.0"
+  }
+}

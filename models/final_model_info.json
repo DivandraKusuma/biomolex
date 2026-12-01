@@ -1,0 +1,9 @@
+{
+  "model": "MinMaxSVR(C=3, epsilon=0.1)",
+  "features": "Multi-FP = Morgan-count + AtomPair-count + TopologicalTorsion-count + MACCS (6311)",
+  "trained_on": "all 1284 cleaned ChEMBL compounds",
+  "verification_test_metrics": {
+    "R2": 0.729,
+    "RMSE": 0.608
+  }
+}

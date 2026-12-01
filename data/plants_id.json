@@ -1,0 +1,510 @@
+{
+ "meta": {
+  "generated": "2026-12-01",
+  "n_compounds": 22,
+  "n_species": 36,
+  "source": "Kurasi literatur fitokimia (tools/03_build_assets.py)",
+  "matching": "InChIKey penuh, lalu 14 karakter pertama (lapisan konektivitas)",
+  "disclaimer": "Indeks ini bukan hasil kueri IBFI. Entri yang tidak ditemukan berarti belum tercatat di indeks lokal, bukan tidak ada di alam."
+ },
+ "entries": {
+  "CDYBOKJASDEORM-BUBSOCQKSA-N": {
+   "compound": "Mangiferin",
+   "class": "Xanton C-glikosida",
+   "smiles": "O=c1c2cc(O)c(O)cc2oc2c([C@H]3O[C@H](CO)[C@@H](O)[C@H](O)[C@H]3O)c(O)cc(O)c12",
+   "inchikey": "CDYBOKJASDEORM-BUBSOCQKSA-N",
+   "mw": 422.34,
+   "plants": [
+    {
+     "species": "Mangifera indica",
+     "local": "Mangga",
+     "part": "Daun dan kulit batang",
+     "indonesia": true
+    },
+    {
+     "species": "Anemarrhena asphodeloides",
+     "local": "",
+     "part": "Rimpang",
+     "indonesia": false
+    }
+   ]
+  },
+  "SGEWCQFRYRRZDC-FKRBRYKNSA-N": {
+   "compound": "Vitexin",
+   "class": "Flavon C-glikosida",
+   "smiles": "O=c1cc(-c2ccc(O)cc2)oc2c([C@H]3O[C@H](CO)[C@@H](O)[C@H](O)[C@H]3O)c(O)cc(O)c12",
+   "inchikey": "SGEWCQFRYRRZDC-FKRBRYKNSA-N",
+   "mw": 432.38,
+   "plants": [
+    {
+     "species": "Vigna radiata",
+     "local": "Kacang hijau",
+     "part": "Kulit biji",
+     "indonesia": true
+    },
+    {
+     "species": "Vitex trifolia",
+     "local": "Legundi",
+     "part": "Daun",
+     "indonesia": true
+    },
+    {
+     "species": "Passiflora edulis",
+     "local": "Markisa",
+     "part": "Daun",
+     "indonesia": true
+    }
+   ]
+  },
+  "PLAPMLGJVGLZOV-FKRBRYKNSA-N": {
+   "compound": "Orientin",
+   "class": "Flavon C-glikosida",
+   "smiles": "O=c1cc(-c2ccc(O)c(O)c2)oc2c([C@H]3O[C@H](CO)[C@@H](O)[C@H](O)[C@H]3O)c(O)cc(O)c12",
+   "inchikey": "PLAPMLGJVGLZOV-FKRBRYKNSA-N",
+   "mw": 448.38,
+   "plants": [
+    {
+     "species": "Phyllanthus niruri",
+     "local": "Meniran",
+     "part": "Herba",
+     "indonesia": true
+    },
+    {
+     "species": "Ocimum basilicum",
+     "local": "Kemangi",
+     "part": "Daun",
+     "indonesia": true
+    }
+   ]
+  },
+  "IOUVKUPGCMBWBT-QNDFHXLGSA-N": {
+   "compound": "Phlorizin",
+   "class": "Dihidrokalkon O-glikosida",
+   "smiles": "O=C(CCc1ccc(O)cc1)c1c(O)cc(O)cc1O[C@@H]1O[C@H](CO)[C@@H](O)[C@H](O)[C@H]1O",
+   "inchikey": "IOUVKUPGCMBWBT-QNDFHXLGSA-N",
+   "mw": 436.41,
+   "plants": [
+    {
+     "species": "Malus domestica",
+     "local": "Apel",
+     "part": "Kulit akar dan kulit buah",
+     "indonesia": true
+    },
+    {
+     "species": "Pyrus communis",
+     "local": "Pir",
+     "part": "Kulit",
+     "indonesia": false
+    }
+   ]
+  },
+  "VGEREEWJJVICBM-UHFFFAOYSA-N": {
+   "compound": "Phloretin",
+   "class": "Dihidrokalkon",
+   "smiles": "O=C(CCc1ccc(O)cc1)c1c(O)cc(O)cc1O",
+   "inchikey": "VGEREEWJJVICBM-UHFFFAOYSA-N",
+   "mw": 274.27,
+   "plants": [
+    {
+     "species": "Malus domestica",
+     "local": "Apel",
+     "part": "Kulit buah",
+     "indonesia": true
+    }
+   ]
+  },
+  "VZBPTZZTCBNBOZ-IAAKTDFRSA-N": {
+   "compound": "Nothofagin",
+   "class": "Dihidrokalkon C-glikosida",
+   "smiles": "O=C(CCc1ccc(O)cc1)c1c(O)cc(O)c([C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)c1O",
+   "inchikey": "VZBPTZZTCBNBOZ-IAAKTDFRSA-N",
+   "mw": 436.41,
+   "plants": [
+    {
+     "species": "Aspalathus linearis",
+     "local": "Rooibos",
+     "part": "Daun",
+     "indonesia": false
+    }
+   ]
+  },
+  "REFJWTPEDVJJIY-UHFFFAOYSA-N": {
+   "compound": "Kuersetin",
+   "class": "Flavonol",
+   "smiles": "O=c1c(O)c(-c2ccc(O)c(O)c2)oc2cc(O)cc(O)c12",
+   "inchikey": "REFJWTPEDVJJIY-UHFFFAOYSA-N",
+   "mw": 302.24,
+   "plants": [
+    {
+     "species": "Moringa oleifera",
+     "local": "Kelor",
+     "part": "Daun",
+     "indonesia": true
+    },
+    {
+     "species": "Allium cepa",
+     "local": "Bawang merah",
+     "part": "Umbi",
+     "indonesia": true
+    },
+    {
+     "species": "Psidium guajava",
+     "local": "Jambu biji",
+     "part": "Daun",
+     "indonesia": true
+    },
+    {
+     "species": "Camellia sinensis",
+     "local": "Teh",
+     "part": "Daun",
+     "indonesia": true
+    }
+   ]
+  },
+  "IYRMWMYZSQPJKC-UHFFFAOYSA-N": {
+   "compound": "Kaempferol",
+   "class": "Flavonol",
+   "smiles": "O=c1c(O)c(-c2ccc(O)cc2)oc2cc(O)cc(O)c12",
+   "inchikey": "IYRMWMYZSQPJKC-UHFFFAOYSA-N",
+   "mw": 286.24,
+   "plants": [
+    {
+     "species": "Moringa oleifera",
+     "local": "Kelor",
+     "part": "Daun",
+     "indonesia": true
+    },
+    {
+     "species": "Carica papaya",
+     "local": "Pepaya",
+     "part": "Daun",
+     "indonesia": true
+    },
+    {
+     "species": "Camellia sinensis",
+     "local": "Teh",
+     "part": "Daun",
+     "indonesia": true
+    }
+   ]
+  },
+  "IKMDFBPHZNJCSN-UHFFFAOYSA-N": {
+   "compound": "Mirisetin",
+   "class": "Flavonol",
+   "smiles": "O=c1c(O)c(-c2cc(O)c(O)c(O)c2)oc2cc(O)cc(O)c12",
+   "inchikey": "IKMDFBPHZNJCSN-UHFFFAOYSA-N",
+   "mw": 318.24,
+   "plants": [
+    {
+     "species": "Syzygium cumini",
+     "local": "Jamblang (duwet)",
+     "part": "Buah dan daun",
+     "indonesia": true
+    },
+    {
+     "species": "Camellia sinensis",
+     "local": "Teh",
+     "part": "Daun",
+     "indonesia": true
+    }
+   ]
+  },
+  "KZNIFHPLKGYRTM-UHFFFAOYSA-N": {
+   "compound": "Apigenin",
+   "class": "Flavon",
+   "smiles": "O=c1cc(-c2ccc(O)cc2)oc2cc(O)cc(O)c12",
+   "inchikey": "KZNIFHPLKGYRTM-UHFFFAOYSA-N",
+   "mw": 270.24,
+   "plants": [
+    {
+     "species": "Apium graveolens",
+     "local": "Seledri",
+     "part": "Daun",
+     "indonesia": true
+    },
+    {
+     "species": "Ocimum basilicum",
+     "local": "Kemangi",
+     "part": "Daun",
+     "indonesia": true
+    }
+   ]
+  },
+  "IQPNAANSBPBGFQ-UHFFFAOYSA-N": {
+   "compound": "Luteolin",
+   "class": "Flavon",
+   "smiles": "O=c1cc(-c2ccc(O)c(O)c2)oc2cc(O)cc(O)c12",
+   "inchikey": "IQPNAANSBPBGFQ-UHFFFAOYSA-N",
+   "mw": 286.24,
+   "plants": [
+    {
+     "species": "Orthosiphon aristatus",
+     "local": "Kumis kucing",
+     "part": "Daun",
+     "indonesia": true
+    },
+    {
+     "species": "Ocimum basilicum",
+     "local": "Kemangi",
+     "part": "Daun",
+     "indonesia": true
+    },
+    {
+     "species": "Apium graveolens",
+     "local": "Seledri",
+     "part": "Daun",
+     "indonesia": true
+    }
+   ]
+  },
+  "FTVWIRXFELQLPI-UHFFFAOYSA-N": {
+   "compound": "Naringenin",
+   "class": "Flavanon",
+   "smiles": "O=C1CC(c2ccc(O)cc2)Oc2cc(O)cc(O)c21",
+   "inchikey": "FTVWIRXFELQLPI-UHFFFAOYSA-N",
+   "mw": 272.26,
+   "plants": [
+    {
+     "species": "Citrus aurantifolia",
+     "local": "Jeruk nipis",
+     "part": "Buah",
+     "indonesia": true
+    },
+    {
+     "species": "Citrus maxima",
+     "local": "Jeruk bali",
+     "part": "Kulit buah",
+     "indonesia": true
+    }
+   ]
+  },
+  "AIONOLUJZLIMTK-UHFFFAOYSA-N": {
+   "compound": "Hesperetin",
+   "class": "Flavanon",
+   "smiles": "COc1ccc(C2CC(=O)c3c(O)cc(O)cc3O2)cc1O",
+   "inchikey": "AIONOLUJZLIMTK-UHFFFAOYSA-N",
+   "mw": 302.28,
+   "plants": [
+    {
+     "species": "Citrus sinensis",
+     "local": "Jeruk manis",
+     "part": "Buah",
+     "indonesia": true
+    },
+    {
+     "species": "Citrus reticulata",
+     "local": "Jeruk keprok",
+     "part": "Kulit buah",
+     "indonesia": true
+    }
+   ]
+  },
+  "IKGXIBQEEMLURG-NVPNHPEKSA-N": {
+   "compound": "Rutin",
+   "class": "Flavonol O-glikosida",
+   "smiles": "C[C@@H]1O[C@@H](OC[C@H]2O[C@@H](Oc3c(-c4ccc(O)c(O)c4)oc4cc(O)cc(O)c4c3=O)[C@H](O)[C@@H](O)[C@@H]2O)[C@H](O)[C@H](O)[C@H]1O",
+   "inchikey": "IKGXIBQEEMLURG-NVPNHPEKSA-N",
+   "mw": 610.52,
+   "plants": [
+    {
+     "species": "Moringa oleifera",
+     "local": "Kelor",
+     "part": "Daun",
+     "indonesia": true
+    },
+    {
+     "species": "Ruta graveolens",
+     "local": "Inggu",
+     "part": "Herba",
+     "indonesia": true
+    },
+    {
+     "species": "Capsicum annuum",
+     "local": "Cabai",
+     "part": "Buah",
+     "indonesia": true
+    }
+   ]
+  },
+  "PFTAWBLQPZVEMU-ZFWWWQNUSA-N": {
+   "compound": "(+)-Katekin",
+   "class": "Flavan-3-ol",
+   "smiles": "Oc1cc(O)c2c(c1)O[C@@H](c1ccc(O)c(O)c1)[C@@H](O)C2",
+   "inchikey": "PFTAWBLQPZVEMU-ZFWWWQNUSA-N",
+   "mw": 290.27,
+   "plants": [
+    {
+     "species": "Uncaria gambir",
+     "local": "Gambir",
+     "part": "Daun dan ranting",
+     "indonesia": true
+    },
+    {
+     "species": "Camellia sinensis",
+     "local": "Teh",
+     "part": "Daun",
+     "indonesia": true
+    }
+   ]
+  },
+  "WMBWREPUVVBILR-GHTZIAJQSA-N": {
+   "compound": "Epigalokatekin galat (EGCG)",
+   "class": "Flavan-3-ol galat",
+   "smiles": "O=C(O[C@H]1Cc2c(O)cc(O)cc2O[C@@H]1c1cc(O)c(O)c(O)c1)c1cc(O)c(O)c(O)c1",
+   "inchikey": "WMBWREPUVVBILR-GHTZIAJQSA-N",
+   "mw": 458.38,
+   "plants": [
+    {
+     "species": "Camellia sinensis",
+     "local": "Teh",
+     "part": "Daun muda",
+     "indonesia": true
+    }
+   ]
+  },
+  "CWVRJTMFETXNAD-JUHZACGLSA-N": {
+   "compound": "Asam klorogenat",
+   "class": "Asam fenolik",
+   "smiles": "O=C(/C=C/c1ccc(O)c(O)c1)O[C@@H]1C[C@](O)(C(=O)O)C[C@@H](O)[C@H]1O",
+   "inchikey": "CWVRJTMFETXNAD-JUHZACGLSA-N",
+   "mw": 354.31,
+   "plants": [
+    {
+     "species": "Coffea arabica",
+     "local": "Kopi arabika",
+     "part": "Biji",
+     "indonesia": true
+    },
+    {
+     "species": "Ipomoea batatas",
+     "local": "Ubi jalar",
+     "part": "Daun",
+     "indonesia": true
+    }
+   ]
+  },
+  "VFLDPWHFBUODDF-FCXRPNKRSA-N": {
+   "compound": "Kurkumin",
+   "class": "Diarilheptanoid",
+   "smiles": "COc1cc(/C=C/C(=O)CC(=O)/C=C/c2ccc(O)c(OC)c2)ccc1O",
+   "inchikey": "VFLDPWHFBUODDF-FCXRPNKRSA-N",
+   "mw": 368.39,
+   "plants": [
+    {
+     "species": "Curcuma longa",
+     "local": "Kunyit",
+     "part": "Rimpang",
+     "indonesia": true
+    },
+    {
+     "species": "Curcuma xanthorrhiza",
+     "local": "Temulawak",
+     "part": "Rimpang",
+     "indonesia": true
+    }
+   ]
+  },
+  "YBHILYKTIRIUTE-UHFFFAOYSA-N": {
+   "compound": "Berberin",
+   "class": "Alkaloid isokuinolin",
+   "smiles": "COc1ccc2cc3[n+](cc2c1OC)CCc1cc2c(cc1-3)OCO2",
+   "inchikey": "YBHILYKTIRIUTE-UHFFFAOYSA-N",
+   "mw": 336.37,
+   "plants": [
+    {
+     "species": "Arcangelisia flava",
+     "local": "Akar kuning",
+     "part": "Batang dan akar",
+     "indonesia": true
+    },
+    {
+     "species": "Coscinium fenestratum",
+     "local": "Kayu kuning",
+     "part": "Batang",
+     "indonesia": true
+    }
+   ]
+  },
+  "MXXWOMGUGJBKIW-YPCIICBESA-N": {
+   "compound": "Piperin",
+   "class": "Alkaloid amida",
+   "smiles": "O=C(/C=C/C=C/c1ccc2c(c1)OCO2)N1CCCCC1",
+   "inchikey": "MXXWOMGUGJBKIW-YPCIICBESA-N",
+   "mw": 285.34,
+   "plants": [
+    {
+     "species": "Piper nigrum",
+     "local": "Lada hitam",
+     "part": "Buah",
+     "indonesia": true
+    },
+    {
+     "species": "Piper retrofractum",
+     "local": "Cabe jawa",
+     "part": "Buah",
+     "indonesia": true
+    }
+   ]
+  },
+  "NLDDIKRKFXEWBK-CQSZACIVSA-N": {
+   "compound": "6-Gingerol",
+   "class": "Gingerol",
+   "smiles": "CCCCC[C@@H](O)CC(=O)CCc1ccc(O)c(OC)c1",
+   "inchikey": "NLDDIKRKFXEWBK-CQSZACIVSA-N",
+   "mw": 294.39,
+   "plants": [
+    {
+     "species": "Zingiber officinale",
+     "local": "Jahe",
+     "part": "Rimpang",
+     "indonesia": true
+    }
+   ]
+  },
+  "RRAFCDWBNXTKKO-UHFFFAOYSA-N": {
+   "compound": "Eugenol",
+   "class": "Fenilpropanoid",
+   "smiles": "C=CCc1ccc(O)c(OC)c1",
+   "inchikey": "RRAFCDWBNXTKKO-UHFFFAOYSA-N",
+   "mw": 164.2,
+   "plants": [
+    {
+     "species": "Syzygium aromaticum",
+     "local": "Cengkeh",
+     "part": "Bunga kering",
+     "indonesia": true
+    },
+    {
+     "species": "Cinnamomum burmannii",
+     "local": "Kayu manis",
+     "part": "Kulit batang",
+     "indonesia": true
+    }
+   ]
+  }
+ },
+ "skeleton_index": {
+  "CDYBOKJASDEORM": "CDYBOKJASDEORM-BUBSOCQKSA-N",
+  "SGEWCQFRYRRZDC": "SGEWCQFRYRRZDC-FKRBRYKNSA-N",
+  "PLAPMLGJVGLZOV": "PLAPMLGJVGLZOV-FKRBRYKNSA-N",
+  "IOUVKUPGCMBWBT": "IOUVKUPGCMBWBT-QNDFHXLGSA-N",
+  "VGEREEWJJVICBM": "VGEREEWJJVICBM-UHFFFAOYSA-N",
+  "VZBPTZZTCBNBOZ": "VZBPTZZTCBNBOZ-IAAKTDFRSA-N",
+  "REFJWTPEDVJJIY": "REFJWTPEDVJJIY-UHFFFAOYSA-N",
+  "IYRMWMYZSQPJKC": "IYRMWMYZSQPJKC-UHFFFAOYSA-N",
+  "IKMDFBPHZNJCSN": "IKMDFBPHZNJCSN-UHFFFAOYSA-N",
+  "KZNIFHPLKGYRTM": "KZNIFHPLKGYRTM-UHFFFAOYSA-N",
+  "IQPNAANSBPBGFQ": "IQPNAANSBPBGFQ-UHFFFAOYSA-N",
+  "FTVWIRXFELQLPI": "FTVWIRXFELQLPI-UHFFFAOYSA-N",
+  "AIONOLUJZLIMTK": "AIONOLUJZLIMTK-UHFFFAOYSA-N",
+  "IKGXIBQEEMLURG": "IKGXIBQEEMLURG-NVPNHPEKSA-N",
+  "PFTAWBLQPZVEMU": "PFTAWBLQPZVEMU-ZFWWWQNUSA-N",
+  "WMBWREPUVVBILR": "WMBWREPUVVBILR-GHTZIAJQSA-N",
+  "CWVRJTMFETXNAD": "CWVRJTMFETXNAD-JUHZACGLSA-N",
+  "VFLDPWHFBUODDF": "VFLDPWHFBUODDF-FCXRPNKRSA-N",
+  "YBHILYKTIRIUTE": "YBHILYKTIRIUTE-UHFFFAOYSA-N",
+  "MXXWOMGUGJBKIW": "MXXWOMGUGJBKIW-YPCIICBESA-N",
+  "NLDDIKRKFXEWBK": "NLDDIKRKFXEWBK-CQSZACIVSA-N",
+  "RRAFCDWBNXTKKO": "RRAFCDWBNXTKKO-UHFFFAOYSA-N"
+ }
+}

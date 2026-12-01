@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 460" role="img" aria-labelledby="t d">
+<title id="t">Cara kerja penghambat SGLT2 di ginjal</title>
+<desc id="d">Dua panel. Kiri: protein SGLT2 pada dinding tubulus ginjal menarik glukosa kembali ke darah. Kanan: molekul penghambat menutup protein tersebut sehingga glukosa ikut terbuang bersama urine.</desc>
+<defs>
+  <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#F8F6FF"/><stop offset="1" stop-color="#F0ECFF"/>
+  </linearGradient>
+  <linearGradient id="memb" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#E4DCFF"/><stop offset="1" stop-color="#D3C7FB"/>
+  </linearGradient>
+  <linearGradient id="prot" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#8B6BF0"/><stop offset="1" stop-color="#5B36C9"/>
+  </linearGradient>
+  <linearGradient id="protBlocked" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#A9A2C4"/><stop offset="1" stop-color="#7E7599"/>
+  </linearGradient>
+  <linearGradient id="gluc" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#FFC95C"/><stop offset="1" stop-color="#F0A000"/>
+  </linearGradient>
+  <linearGradient id="inhib" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#FF7E8B"/><stop offset="1" stop-color="#DC3C4D"/>
+  </linearGradient>
+  <linearGradient id="blood" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FFE7EA"/><stop offset="1" stop-color="#FFD5DB"/>
+  </linearGradient>
+  <linearGradient id="urine" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FFF6DD"/><stop offset="1" stop-color="#FFEDBE"/>
+  </linearGradient>
+  <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+    <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#3A2A6B" flood-opacity="0.16"/>
+  </filter>
+  <g id="glucose">
+    <circle r="11" fill="url(#gluc)" filter="url(#soft)"/>
+    <text y="4" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700" fill="#6A4600">G</text>
+  </g>
+  <g id="sodium">
+    <circle r="7.5" fill="#56A8FF"/>
+    <text y="3" text-anchor="middle" font-family="system-ui,sans-serif" font-size="7.5" font-weight="700" fill="#06305F">Na</text>
+  </g>
+</defs>
+
+<rect width="880" height="460" rx="20" fill="url(#panel)"/>
+
+<!-- ============================ PANEL KIRI ============================ -->
+<g>
+  <text x="40" y="40" font-family="system-ui,sans-serif" font-size="16" font-weight="700" fill="#2A1F55">Tanpa obat</text>
+  <text x="40" y="60" font-family="system-ui,sans-serif" font-size="12.5" fill="#6B6190">Glukosa diserap kembali ke darah</text>
+
+  <!-- ruang urine -->
+  <rect x="40" y="78" width="130" height="300" rx="12" fill="url(#urine)"/>
+  <text x="105" y="398" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11.5" font-weight="600" fill="#8A6A1E">Saluran urine</text>
+
+  <!-- membran sel -->
+  <rect x="170" y="78" width="46" height="300" fill="url(#memb)"/>
+  <g fill="#B9A8F2">
+    <circle cx="180" cy="96" r="4"/><circle cx="180" cy="130" r="4"/><circle cx="180" cy="164" r="4"/>
+    <circle cx="180" cy="300" r="4"/><circle cx="180" cy="334" r="4"/><circle cx="180" cy="366" r="4"/>
+    <circle cx="206" cy="96" r="4"/><circle cx="206" cy="130" r="4"/><circle cx="206" cy="164" r="4"/>
+    <circle cx="206" cy="300" r="4"/><circle cx="206" cy="334" r="4"/><circle cx="206" cy="366" r="4"/>
+  </g>
+
+  <!-- ruang darah -->
+  <rect x="216" y="78" width="140" height="300" rx="12" fill="url(#blood)"/>
+  <text x="286" y="398" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11.5" font-weight="600" fill="#A33D4C">Aliran darah</text>
+
+  <!-- protein SGLT2 terbuka -->
+  <path d="M168 186 h50 a8 8 0 0 1 8 8 v22 l-18 14 18 14 v22 a8 8 0 0 1 -8 8 h-50 a8 8 0 0 1 -8 -8 v-72 a8 8 0 0 1 8 -8 z"
+        fill="url(#prot)" filter="url(#soft)"/>
+  <text x="193" y="252" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" font-weight="700" fill="#fff">SGLT2</text>
+
+  <!-- glukosa mengalir masuk -->
+  <use href="#glucose" x="88" y="140"/>
+  <use href="#glucose" x="120" y="196"/>
+  <use href="#sodium" x="121" y="166"/>
+  <use href="#glucose" x="262" y="250"/>
+  <use href="#glucose" x="312" y="196"/>
+  <use href="#glucose" x="300" y="312"/>
+
+  <path d="M140 200 q22 14 36 22" stroke="#F0A000" stroke-width="3" fill="none" stroke-linecap="round" marker-end="url(#ar1)"/>
+  <path d="M226 240 q22 8 36 10" stroke="#F0A000" stroke-width="3" fill="none" stroke-linecap="round" marker-end="url(#ar1)"/>
+  <marker id="ar1" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+    <path d="M0 0 L10 5 L0 10 z" fill="#F0A000"/>
+  </marker>
+
+  <rect x="40" y="412" width="316" height="30" rx="10" fill="#FFF0C9"/>
+  <text x="56" y="432" font-family="system-ui,sans-serif" font-size="12.5" fill="#7A5A10">Gula darah tetap tinggi</text>
+</g>
+
+<!-- pemisah -->
+<line x1="440" y1="36" x2="440" y2="442" stroke="#D9D0F5" stroke-width="2" stroke-dasharray="6 7"/>
+
+<!-- ============================ PANEL KANAN ============================ -->
+<g transform="translate(484 0)">
+  <text x="40" y="40" font-family="system-ui,sans-serif" font-size="16" font-weight="700" fill="#2A1F55">Dengan penghambat SGLT2</text>
+  <text x="40" y="60" font-family="system-ui,sans-serif" font-size="12.5" fill="#6B6190">Glukosa ikut terbuang bersama urine</text>
+
+  <rect x="40" y="78" width="130" height="300" rx="12" fill="url(#urine)"/>
+  <text x="105" y="398" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11.5" font-weight="600" fill="#8A6A1E">Saluran urine</text>
+
+  <rect x="170" y="78" width="46" height="300" fill="url(#memb)"/>
+  <g fill="#B9A8F2">
+    <circle cx="180" cy="96" r="4"/><circle cx="180" cy="130" r="4"/><circle cx="180" cy="164" r="4"/>
+    <circle cx="180" cy="300" r="4"/><circle cx="180" cy="334" r="4"/><circle cx="180" cy="366" r="4"/>
+    <circle cx="206" cy="96" r="4"/><circle cx="206" cy="130" r="4"/><circle cx="206" cy="164" r="4"/>
+    <circle cx="206" cy="300" r="4"/><circle cx="206" cy="334" r="4"/><circle cx="206" cy="366" r="4"/>
+  </g>
+
+  <rect x="216" y="78" width="140" height="300" rx="12" fill="url(#blood)"/>
+  <text x="286" y="398" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11.5" font-weight="600" fill="#A33D4C">Aliran darah</text>
+
+  <!-- protein tersumbat -->
+  <path d="M168 186 h50 a8 8 0 0 1 8 8 v72 a8 8 0 0 1 -8 8 h-50 a8 8 0 0 1 -8 -8 v-72 a8 8 0 0 1 8 -8 z"
+        fill="url(#protBlocked)" filter="url(#soft)"/>
+  <text x="193" y="252" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" font-weight="700" fill="#fff">SGLT2</text>
+
+  <!-- molekul penghambat menancap -->
+  <g filter="url(#soft)">
+    <path d="M186 206 l20 -12 20 12 v24 l-20 12 -20 -12 z" fill="url(#inhib)"/>
+    <circle cx="206" cy="194" r="7" fill="#FF9AA4"/>
+    <circle cx="232" cy="242" r="6" fill="#FF9AA4"/>
+    <line x1="206" y1="194" x2="206" y2="182" stroke="#DC3C4D" stroke-width="3" stroke-linecap="round"/>
+  </g>
+  <text x="248" y="196" font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="#C32A3C">Obat</text>
+
+  <!-- glukosa tertahan di urine -->
+  <use href="#glucose" x="78" y="130"/>
+  <use href="#glucose" x="118" y="180"/>
+  <use href="#glucose" x="80" y="232"/>
+  <use href="#glucose" x="124" y="288"/>
+  <use href="#glucose" x="84" y="330"/>
+
+  <!-- tanda dilarang lewat -->
+  <g transform="translate(150 300)">
+    <circle r="15" fill="none" stroke="#DC3C4D" stroke-width="3.5"/>
+    <line x1="-10" y1="-10" x2="10" y2="10" stroke="#DC3C4D" stroke-width="3.5" stroke-linecap="round"/>
+  </g>
+
+  <rect x="40" y="412" width="316" height="30" rx="10" fill="#DCF6E6"/>
+  <text x="56" y="432" font-family="system-ui,sans-serif" font-size="12.5" fill="#1C6B40">Gula darah turun</text>
+</g>
+</svg>

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 220" role="img" aria-label="Ilustrasi kaca pembesar memeriksa molekul">
+<defs>
+  <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#9B7CFF"/><stop offset="1" stop-color="#6D45E8"/>
+  </linearGradient>
+  <linearGradient id="g2" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#5ED3B4"/><stop offset="1" stop-color="#1FAE8C"/>
+  </linearGradient>
+</defs>
+<ellipse cx="150" cy="196" rx="96" ry="12" fill="#9B7CFF" opacity=".16"/>
+<g stroke="#9B7CFF" stroke-opacity=".55" stroke-width="3" fill="none" stroke-linejoin="round">
+  <path d="M104 84 L134 66 L164 84 L164 120 L134 138 L104 120 Z"/>
+  <path d="M164 84 L194 66"/><path d="M104 120 L74 138"/><path d="M134 138 L134 170"/>
+</g>
+<circle cx="104" cy="84" r="9.5" fill="url(#g1)"/>
+<circle cx="134" cy="66" r="8" fill="#C9B6FF"/>
+<circle cx="164" cy="84" r="9.5" fill="url(#g2)"/>
+<circle cx="164" cy="120" r="8" fill="#C9B6FF"/>
+<circle cx="134" cy="138" r="11" fill="url(#g1)"/>
+<circle cx="104" cy="120" r="8" fill="#C9B6FF"/>
+<circle cx="194" cy="66" r="7" fill="#C9B6FF"/>
+<circle cx="74" cy="138" r="7" fill="url(#g2)"/>
+<circle cx="134" cy="170" r="7.5" fill="#C9B6FF"/>
+<g>
+  <circle cx="196" cy="118" r="40" fill="#FFFFFF" fill-opacity=".30" stroke="url(#g1)" stroke-width="7"/>
+  <line x1="225" y1="147" x2="252" y2="176" stroke="url(#g1)" stroke-width="11" stroke-linecap="round"/>
+  <path d="M178 112 a18 18 0 0 1 14 -14" stroke="#FFFFFF" stroke-opacity=".8" stroke-width="4" fill="none" stroke-linecap="round"/>
+</g>
+<g fill="#9B7CFF" opacity=".5">
+  <circle cx="54" cy="56" r="4"/><circle cx="246" cy="48" r="3"/><circle cx="36" cy="150" r="3"/><circle cx="262" cy="98" r="2.6"/>
+</g>
+</svg>

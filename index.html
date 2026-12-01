@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BioMoleX — Kenali Potensi Obat dari Struktur Molekul</title>
+<meta name="description" content="BioMoleX memprediksi kekuatan senyawa sebagai penghambat SGLT2 dari struktur molekulnya, lengkap dengan profil keamanan dan asal tumbuhan Indonesia.">
+<meta name="theme-color" content="#6D45E8">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="assets/css/app.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%236D45E8'/><circle cx='32' cy='34' r='9' fill='white'/><circle cx='68' cy='34' r='9' fill='white'/><circle cx='50' cy='66' r='11' fill='white'/><path d='M32 34 L50 66 L68 34' stroke='white' stroke-width='7' fill='none' stroke-linejoin='round'/></svg>">
+</head>
+<body>
+
+<div class="boot" id="boot">
+  <div class="boot__in">
+    <div class="logo__mark" style="width:54px;height:54px;border-radius:17px">
+      <svg viewBox="0 0 24 24" style="width:30px;height:30px">
+        <circle cx="7" cy="8" r="2.6" fill="#fff"/><circle cx="17" cy="8" r="2.6" fill="#fff"/><circle cx="12" cy="16.5" r="3.1" fill="#fff"/>
+        <path d="M7 8 L12 16.5 L17 8" stroke="#fff" stroke-width="2" fill="none" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <div>
+      <div style="font-size:21px;font-weight:800;letter-spacing:-.03em">BioMole<span style="color:var(--brand)">X</span></div>
+      <div class="muted" id="boot-msg">Menyiapkan mesin kimia…</div>
+    </div>
+    <div class="boot__bar"><i></i></div>
+  </div>
+</div>
+
+<header class="nav">
+  <div class="nav__in">
+    <a class="logo" href="#beranda">
+      <span class="logo__mark">
+        <svg viewBox="0 0 24 24">
+          <circle cx="7" cy="8" r="2.6" fill="#fff"/><circle cx="17" cy="8" r="2.6" fill="#fff"/><circle cx="12" cy="16.5" r="3.1" fill="#fff"/>
+          <path d="M7 8 L12 16.5 L17 8" stroke="#fff" stroke-width="2" fill="none" stroke-linejoin="round"/>
+        </svg>
+      </span>
+      <span>
+        <span class="logo__name">BioMole<b>X</b></span>
+        <span class="logo__sub">Penjelajah molekul penghambat SGLT2</span>
+      </span>
+    </a>
+    <span class="nav__spacer"></span>
+    <nav class="nav__tabs" id="tabs" role="tablist"></nav>
+    <button class="icon-btn" id="theme" aria-label="Ganti mode terang / gelap" title="Ganti mode terang / gelap"></button>
+  </div>
+</header>
+
+<main class="shell">
+  <section class="view on" id="v-beranda" role="tabpanel" aria-label="Beranda"></section>
+  <section class="view" id="v-analisis" role="tabpanel" aria-label="Analisis"></section>
+  <section class="view" id="v-jelajah" role="tabpanel" aria-label="Jelajah senyawa alam"></section>
+  <section class="view" id="v-model" role="tabpanel" aria-label="Tentang model"></section>
+
+  <footer class="footer">
+    <p><b>BioMoleX</b> — prototipe media pembelajaran dan penyaringan senyawa untuk penelitian
+      <i>Machine Learning-Assisted Screening of Natural Compounds for SGLT2 Inhibition with
+      Integrated ADMET Profiling and Indonesian Plant Source Identification.</i></p>
+    <p id="foot-meta"></p>
+    <p>Hasil prediksi bersifat komputasi dan tidak menggantikan uji laboratorium.
+       Bukan untuk penggunaan klinis atau diagnosis.</p>
+  </footer>
+</main>
+
+<script type="module" src="assets/js/app.js"></script>
+</body>
+</html>
