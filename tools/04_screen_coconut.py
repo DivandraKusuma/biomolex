@@ -1,33 +1,34 @@
 #!/usr/bin/env python3
 """
-04_screen_coconut.py — menyaring database senyawa bahan alam COCONUT
+04_screen_coconut.py — screen the COCONUT natural-product database
 =====================================================================
 
-Memakai model yang sudah dilatih (data/model.json) untuk memprediksi pIC50
-seluruh senyawa pada database COCONUT, lalu menyiapkan ringkasannya untuk
-ditampilkan pada tab "Jelajah" di aplikasi web.
+Uses the trained model (data/model.json) to predict a pIC50 for every compound
+in the COCONUT database, then prepares the summary shown on the app's
+"Screening result" tab.
 
-CARA MENDAPATKAN DATA COCONUT
------------------------------
-1. Buka  https://coconut.naturalproducts.net/download
-2. Unduh berkas CSV lengkap (sekitar 700 ribu senyawa, ±1,5 GB setelah dibuka).
-3. Simpan di folder ini dengan nama:  data/NaturalCompounds_COCONUT.csv
+GETTING THE COCONUT DATA
+------------------------
+1. Open  https://coconut.naturalproducts.net/download
+2. Download the full CSV (around 700,000 compounds, about 1.5 GB unpacked).
+3. Save it here as:  data/NaturalCompounds_COCONUT.csv
 
-Berkas itu TIDAK ikut dalam paket aplikasi karena terlalu besar. Aplikasi tetap
-berjalan normal tanpa berkas ini — tab Jelajah akan memakai ringkasan bawaan.
+That file is NOT shipped with the app, because it is too large. The app runs
+perfectly well without it: the Screening result tab then shows the summary that
+ships with it.
 
-CARA MENJALANKAN
-----------------
-    python tools/04_screen_coconut.py                 # seluruh database
-    python tools/04_screen_coconut.py --limit 20000   # uji coba cepat dulu
+RUNNING IT
+----------
+    python tools/04_screen_coconut.py                 # the whole database
+    python tools/04_screen_coconut.py --limit 20000   # a quick trial run first
 
-Perkiraan waktu: 30–60 menit untuk seluruh database pada laptop biasa.
-Gunakan --jobs untuk menyesuaikan jumlah inti prosesor.
+Expect 30 to 60 minutes for the whole database on an ordinary laptop. Use
+--jobs to match the number of cores you want to spend.
 
-KELUARAN
---------
-    results/SGLT2_screening_results.csv   hasil lengkap (bisa diunggah ke aplikasi)
-    data/screening_top.json               ringkasan + kandidat teratas untuk aplikasi
+OUTPUT
+------
+    results/SGLT2_screening_results.csv   the full result, uploadable to the app
+    data/screening_top.json               the summary and top candidates the app reads
 """
 
 from __future__ import annotations
@@ -48,7 +49,7 @@ from rdkit.Chem.MolStandardize import rdMolStandardize
 
 RDLogger.DisableLog("rdApp.*")
 
-# Kontrak fitur HARUS sama dengan 02_train_model.py dan assets/js/chem.js:
+# The feature contract MUST match 02_train_model.py and assets/js/chem.js:
 # Multi-FP biner 6311 bit tanpa chirality.
 _G_MORGAN = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048, includeChirality=False)
 _G_AP = rdFingerprintGenerator.GetAtomPairGenerator(fpSize=2048, includeChirality=False)
@@ -70,7 +71,7 @@ def multi_fp_web(mol) -> np.ndarray:
 
 
 def std_block(smiles_list):
-    """Standarisasi satu blok SMILES. Fungsi tingkat modul agar bisa dikirim ke proses lain."""
+    """Standardise one block of SMILES. Kept at module level so it can be sent to a worker."""
     return [standardize(s) for s in smiles_list]
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -96,7 +97,7 @@ def standardize(smi: str):
 
 
 def tanimoto_rows(A: np.ndarray, B: np.ndarray) -> np.ndarray:
-    """Tanimoto antara tiap baris A dan seluruh baris B (vektor biner)."""
+    """Tanimoto between every row of A and every row of B, on binary vectors."""
     A = A.astype(np.float32)
     B = B.astype(np.float32)
     inter = A @ B.T
@@ -105,7 +106,7 @@ def tanimoto_rows(A: np.ndarray, B: np.ndarray) -> np.ndarray:
 
 
 def score_block(smiles_list, sv_mat, dual, intercept, ref_bits):
-    """Hitung pIC50 dan kemiripan untuk satu blok senyawa."""
+    """Compute pIC50 and similarity for one block of compounds."""
     feats, bits, keep = [], [], []
     for i, s in enumerate(smiles_list):
         m = Chem.MolFromSmiles(s)
@@ -132,9 +133,9 @@ def sparse_to_dense(list_of_idx, n_features) -> np.ndarray:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Screening COCONUT dengan model BioMoleX")
+    ap = argparse.ArgumentParser(description="Screen COCONUT with the BioMoleX model")
     ap.add_argument("--coconut", default=str(DATA / "NaturalCompounds_COCONUT.csv"))
-    ap.add_argument("--limit", type=int, default=0, help="batasi jumlah senyawa (untuk uji coba)")
+    ap.add_argument("--limit", type=int, default=0, help="cap the number of compounds, for a trial run")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--chunk", type=int, default=2000)
     ap.add_argument("--top-n", type=int, default=250)
@@ -143,8 +144,8 @@ def main() -> None:
     coco_path = Path(args.coconut)
     if not coco_path.exists():
         sys.exit(f"[GAGAL] Tidak menemukan {coco_path}\n"
-                 f"        Unduh dulu dari https://coconut.naturalproducts.net/download\n"
-                 f"        lalu simpan sebagai data/NaturalCompounds_COCONUT.csv\n"
+                 f"        Download it first from https://coconut.naturalproducts.net/download\n"
+                 f"        and save it as data/NaturalCompounds_COCONUT.csv\n"
                  f"        (Aplikasi tetap berjalan tanpa berkas ini.)")
 
     model_path = DATA / "model.json"
@@ -157,7 +158,7 @@ def main() -> None:
     intercept = float(model["intercept"])
     ref_bits = sparse_to_dense(model["reference"]["morgan_bits"], 2048)
     ref_labels = np.asarray(model["reference"]["labels"])
-    print(f"[1/5] Model dimuat: {len(sv_mat)} senyawa penopang, {len(ref_bits)} senyawa rujukan")
+    print(f"[1/5] Model loaded: {len(sv_mat)} support vectors, {len(ref_bits)} reference compounds")
 
     cleaned = pd.read_csv(DATA / "SGLT2_cleaned.csv")
     known = set(cleaned.inchikey)
@@ -168,7 +169,7 @@ def main() -> None:
     head = pd.read_csv(coco_path, nrows=1, low_memory=False)
     cols = [c for c in wanted if c in head.columns]
     if "canonical_smiles" not in cols:
-        sys.exit(f"[GAGAL] Kolom canonical_smiles tidak ada. Kolom tersedia: {list(head.columns)[:12]}")
+        sys.exit(f"[FAILED] No canonical_smiles column. Columns present: {list(head.columns)[:12]}")
 
     parts, n_total = [], 0
     for ch in pd.read_csv(coco_path, usecols=cols, chunksize=100_000, low_memory=False):
@@ -197,11 +198,11 @@ def main() -> None:
     n_fail = int(coco.smiles_std.isna().sum())
     coco = coco.dropna(subset=["smiles_std"]).drop_duplicates("inchikey_std").reset_index(drop=True)
     coco["in_training_set"] = coco.inchikey_std.isin(known)
-    print(f"      gagal {n_fail} | unik {len(coco):,} | sudah ada di data latih: {int(coco.in_training_set.sum())}"
+    print(f"      failed {n_fail} | unique {len(coco):,} | already in the training set: {int(coco.in_training_set.sum())}"
           f" ({time.time()-t:.0f} detik)")
     coco.to_csv(DATA / "COCONUT_cleaned.csv", index=False)
 
-    print(f"[4/5] Memprediksi {len(coco):,} senyawa ...")
+    print(f"[4/5] Predicting {len(coco):,} compounds ...")
     t = time.time()
     smi = coco.smiles_std.values
     blocks = [smi[i:i + args.chunk] for i in range(0, len(smi), args.chunk)]
@@ -223,11 +224,11 @@ def main() -> None:
     coco["nearest_train"] = near
     coco["IC50_pred_nM"] = 10 ** (9 - coco.pIC50_pred)
     coco["confidence"] = pd.cut(coco.max_tanimoto_to_train, [-0.01, CONF_MID, CONF_HIGH, 1.01],
-                                labels=["rendah", "sedang", "tinggi"])
+                                labels=["low", "moderate", "high"])
     coco = coco.dropna(subset=["pIC50_pred"])
-    print(f"      selesai dalam {(time.time()-t)/60:.1f} menit")
+    print(f"      done in {(time.time()-t)/60:.1f} minutes")
 
-    print("[5/5] Menyimpan hasil")
+    print("[5/5] Writing results")
     RESULTS.mkdir(parents=True, exist_ok=True)
     keep_cols = [c for c in ["identifier", "name", "smiles_std", "inchikey_std", "molecular_weight",
                              "pIC50_pred", "IC50_pred_nM", "max_tanimoto_to_train", "nearest_train",
@@ -235,7 +236,7 @@ def main() -> None:
                              "np_classifier_superclass", "np_classifier_class", "dois"] if c in coco.columns]
     coco[keep_cols].sort_values("pIC50_pred", ascending=False) \
         .to_csv(RESULTS / "SGLT2_screening_results.csv", index=False)
-    print(f"      -> results/SGLT2_screening_results.csv ({len(coco):,} baris)")
+    print(f"      -> results/SGLT2_screening_results.csv ({len(coco):,} rows)")
 
     new = coco[~coco.in_training_set]
     top = new.sort_values("pIC50_pred", ascending=False).head(args.top_n)
@@ -244,7 +245,7 @@ def main() -> None:
         "summary": {
             "n_total": int(n_total), "n_screened": int(len(coco)), "n_new": int(len(new)),
             "n_pic50_ge7": int((new.pIC50_pred >= 7).sum()),
-            "n_pic50_ge7_conf": int(((new.pIC50_pred >= 7) & (new.confidence != "rendah")).sum()),
+            "n_pic50_ge7_conf": int(((new.pIC50_pred >= 7) & (new.confidence != "low")).sum()),
             "already_known": int(coco.in_training_set.sum()),
             "confidence_counts": {str(k): int(v) for k, v in coco.confidence.value_counts().items()},
         },
@@ -252,7 +253,7 @@ def main() -> None:
     }
     (DATA / "screening_top.json").write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
     print(f"      -> data/screening_top.json ({len(top)} kandidat teratas)")
-    print(f"\nSELESAI. Buka tab \"Jelajah\" di aplikasi untuk melihat hasilnya.")
+    print("\nDONE. Open the \"Screening result\" tab in the app to see it.")
 
 
 if __name__ == "__main__":

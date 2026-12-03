@@ -1,21 +1,44 @@
 /**
- * model.js — inferensi pIC50 di browser
+ * model.js, inferensi pIC50 di browser
  *
  * Dua jenis model didukung (lihat data/model.json, kunci "kind"):
- *   1. "minmax_svr"    : model asli hasil ekspor Notebook 02/03.
+ *   1. "minmax_svr"    : the trained model, exported from notebooks 02/03.
  *        pIC50 = sum_i  dual_coef_i * K(x, sv_i) + intercept
- *        K = kernel MinMax; pada vektor biner kernel ini identik dengan Tanimoto.
- *   2. "tanimoto_knn"  : mode demo. Rata-rata berbobot pIC50 dari k tetangga
- *        termirip (metode pembanding yang diminta brief bagian 4).
+ *        K = the MinMax kernel; on binary vectors it is identical to Tanimoto.
+ *   2. "tanimoto_knn"  : demo mode. A weighted mean of the pIC50 of the k nearest
+ *        neighbours, the baseline method the brief asks for in section 4.
  *
- * Applicability domain memakai Tanimoto Morgan 2048 bit terhadap senyawa rujukan,
- * dengan ambang yang sama seperti Notebook 03: >= 0,5 tinggi | 0,3-0,5 sedang | < 0,3 rendah.
+ * The applicability domain uses a 2048-bit Morgan Tanimoto against the reference set,
+ * on the same cut-offs as notebook 03: >= 0.5 high | 0.3-0.5 moderate | < 0.3 low.
  */
 
 const CONF_HIGH = 0.5;
 const CONF_MID = 0.3;
 
-/** Tanimoto antara dua daftar indeks bit yang sudah terurut. */
+/**
+ * Where the confidence cut-offs come from.
+ *
+ * The 0.30 and 0.50 Tanimoto cuts are this project's own choice, not a value
+ * taken from a paper, so the interface shows them as a choice and prints the
+ * held-out error measured in each band beside them. The framework for defining
+ * a domain at all is OECD Principle 3; the methodology references below are
+ * where that framework is worked out for similarity-based domains.
+ */
+export const THRESHOLDS = {
+  high: CONF_HIGH,
+  mid: CONF_MID,
+  basis: 'Chosen for this study, then checked against the held-out test set.',
+  references: [
+    { text: 'OECD (2007) Guidance Document on the Validation of (Q)SAR Models, Principle 3: a defined domain of applicability.',
+      url: 'https://doi.org/10.1787/9789264085442-en' },
+    { text: 'Sheridan RP et al. (2004) Similarity to molecules in the training set is a good discriminator for prediction accuracy in QSAR. J Chem Inf Comput Sci 44:1912-28.',
+      url: 'https://doi.org/10.1021/ci049782w' },
+    { text: 'Sahigara F et al. (2012) Comparison of different approaches to define the applicability domain of QSAR models. Molecules 17:4791-810.',
+      url: 'https://doi.org/10.3390/molecules17054791' },
+  ],
+};
+
+/** Tanimoto between two already-sorted lists of bit indices. */
 export function tanimoto(a, b) {
   let i = 0; let j = 0; let inter = 0;
   while (i < a.length && j < b.length) {
@@ -28,7 +51,7 @@ export function tanimoto(a, b) {
 }
 
 export class Sglt2Model {
-  // Model pIC50 SGLT2 yang dijalankan sepenuhnya di peramban.
+  // The SGLT2 pIC50 model, running entirely in the browser.
   constructor(spec) {
     this.spec = spec;
     this.kind = spec.kind;
@@ -36,30 +59,69 @@ export class Sglt2Model {
     this.sv = spec.sv_bits || [];
     this.dual = spec.dual_coef || [];
     this.intercept = spec.intercept ?? 0;
-    this.residualSd = spec.performance?.residual_sd_by_similarity
-      || { tinggi: 0.363, sedang: 0.624, rendah: 0.897 };
-    // Simpangan galat per selang kemiripan (lebih halus daripada tiga kategori).
+    const sd = spec.performance?.residual_sd_by_similarity || {};
+    this.residualSd = {
+      high: sd.high ?? 0.5,
+      moderate: sd.moderate ?? 0.84,
+      low: sd.low ?? 0.9,
+    };
+    // Error spread per similarity bin, finer than the three named bands.
     this.sdBins = spec.performance?.sd_bins || null;
+    /** ChEMBL id -> {name, status}. Filled in by the app once names are loaded. */
+    this.names = {};
     this.isDemo = (spec.performance?.mode || '').toUpperCase() === 'DEMO';
   }
 
   static async load(url = 'data/model.json') {
     const res = await fetch(url, { cache: 'no-cache' });
-    if (!res.ok) throw new Error(`Tidak dapat memuat ${url} (HTTP ${res.status})`);
+    if (!res.ok) throw new Error(`Could not load ${url} (HTTP ${res.status})`);
     const spec = await res.json();
     const known = ['biomolex-model/1', 'nusascreen-model/1'];
-    if (!known.includes(spec.schema)) throw new Error(`Skema model.json tidak dikenali: ${spec.schema}`);
+    if (!known.includes(spec.schema)) throw new Error(`Unrecognised model.json schema: ${spec.schema}`);
     return new Sglt2Model(spec);
+  }
+
+  /** Attach the ChEMBL name lookup so neighbours can be shown by common name. */
+  setNames(map) { this.names = map || {}; return this; }
+
+  /**
+   * Turn a bare ChEMBL identifier into something a reader recognises.
+   * Most training compounds are unnamed research chemicals, so the identifier
+   * stays visible rather than being replaced by an invented label.
+   */
+  describe(id) {
+    const hit = this.names[id];
+    return {
+      id,
+      name: hit?.name || null,
+      status: hit?.status || null,
+      display: hit?.name || id,
+      named: Boolean(hit?.name),
+    };
+  }
+
+  /** The two compounds every reading is reported against. */
+  get anchors() {
+    const pick = (id, note) => {
+      const i = this.ref.labels?.indexOf(id);
+      if (i === undefined || i < 0) return null;
+      const d = this.describe(id);
+      return { id, label: d.display, pic50: this.ref.pic50[i], note, smiles: this.ref.smiles?.[i] };
+    };
+    return [
+      pick('CHEMBL245067', 'the natural product the whole drug class came from'),
+      pick('CHEMBL429910', 'approved SGLT2 inhibitor'),
+    ].filter(Boolean);
   }
 
   get label() {
     if (this.kind === 'minmax_svr') return `Multi-FP + MinMax-SVR (n=${this.ref.n})`;
-    return `Tanimoto NN demo (n=${this.ref.n})`;
+    return `Tanimoto nearest neighbour (n=${this.ref.n})`;
   }
 
   get nReference() { return this.ref.n || 0; }
 
-  /** Kemiripan struktur tertinggi ke senyawa rujukan + identitasnya. */
+  /** The highest structural similarity to a reference compound, and which one. */
   similarity(morganBits) {
     const bits = this.ref.morgan_bits || [];
     let best = -1; let bestIdx = -1;
@@ -73,26 +135,28 @@ export class Sglt2Model {
       .map((s, i) => [s, i])
       .sort((x, y) => y[0] - x[0])
       .slice(0, 5)
-      .map(([s, i]) => ({
-        similarity: s,
-        label: this.ref.labels?.[i] ?? `#${i}`,
-        pic50: this.ref.pic50?.[i],
-        smiles: this.ref.smiles?.[i],
-        source: this.ref.sources?.[i],
-      }));
+      .map(([s, i]) => {
+        const id = this.ref.labels?.[i] ?? `#${i}`;
+        return {
+          similarity: s,
+          ...this.describe(id),
+          pic50: this.ref.pic50?.[i],
+          smiles: this.ref.smiles?.[i],
+        };
+      });
     return { max: Math.max(best, 0), index: bestIdx, neighbours: order, scored };
   }
 
-  /** Label kepercayaan dari Tanimoto maksimum. */
+  /** Confidence label, from the highest Tanimoto. */
   static confidenceOf(sim) {
-    if (sim >= CONF_HIGH) return 'tinggi';
-    if (sim >= CONF_MID) return 'sedang';
-    return 'rendah';
+    if (sim >= CONF_HIGH) return 'high';
+    if (sim >= CONF_MID) return 'moderate';
+    return 'low';
   }
 
   /**
    * Prediksi pIC50 + IC50 (nM) + applicability domain.
-   * @param {{all:number[], morgan:number[]}} fp hasil chem.readSmiles().fp
+   * @param {{all:number[], morgan:number[]}} fp from chem.readSmiles().fp
    */
   predict(fp) {
     const sim = this.similarity(fp.morgan);
@@ -116,14 +180,14 @@ export class Sglt2Model {
         den += w;
       }
       /*
-       * Penyusutan ke nilai dasar.
+       * Shrinkage towards a baseline.
        * Senyawa rujukan mode demo semuanya tergolong poten, sehingga rata-ratanya
-       * TIDAK boleh dipakai sebagai nilai dasar: senyawa yang sama sekali tidak mirip
-       * akan ikut terangkat menjadi "sangat poten". Nilai dasar yang dipakai adalah
-       * rata-rata prediksi model final pada 243.330 senyawa bahan alam COCONUT
-       * (pIC50 5,91 — Notebook 03), yaitu perilaku nyata model untuk senyawa di luar
-       * wilayah kepercayaan. Penyusutan memakai kuadrat agar kemiripan rendah
-       * benar-benar ditarik ke nilai dasar.
+       * The training mean must NOT be the baseline: a compound unlike anything in
+       * the set would then be lifted towards "very potent". The baseline used here is
+       * the mean prediction of the final model over 243,330 COCONUT natural products
+       * (pIC50 5.91, notebook 03), which is how the model actually behaves outside
+       * its domain. The shrinkage is squared so that low similarity is pulled
+       * firmly back to that baseline.
        */
       const prior = this.spec.performance?.prior_pic50 ?? 5.91;
       const knn = den > 0 ? num / den : prior;
@@ -154,9 +218,9 @@ export class Sglt2Model {
   }
 
   /**
-   * Simpangan galat yang dipakai untuk rentang ketidakpastian.
-   * Memakai selang kemiripan yang paling sesuai bila model menyediakannya, agar
-   * senyawa yang sangat mirip data latih tidak ikut memakai galat senyawa jauh.
+   * The error spread behind the uncertainty interval.
+   * It uses the matching similarity bin where the model file supplies one, so that
+   * a compound close to the training set is not charged the error of a distant one.
    */
   sdFor(similarity, confidence) {
     if (Array.isArray(this.sdBins)) {
@@ -167,16 +231,16 @@ export class Sglt2Model {
   }
 }
 
-/** Kelas potensi berdasarkan IC50, mengikuti ambang yang dipakai pada Notebook 03. */
+/** Potency class from IC50, on the cut-offs used in notebook 03. */
 export function potencyClass(pic50) {
-  if (pic50 >= 8) return { key: 'sangat-poten', label: 'Sangat poten', detail: 'IC50 ≤ 10 nM — setara obat gliflozin', tone: 'good' };
-  if (pic50 >= 7) return { key: 'poten', label: 'Poten', detail: 'IC50 ≤ 100 nM — ambang kandidat pada screening', tone: 'good' };
-  if (pic50 >= 6) return { key: 'sedang', label: 'Aktivitas sedang', detail: 'IC50 0,1 - 1 µM', tone: 'warning' };
-  if (pic50 >= 5) return { key: 'lemah', label: 'Lemah', detail: 'IC50 1 - 10 µM', tone: 'serious' };
-  return { key: 'tidak-aktif', label: 'Tidak menjanjikan', detail: 'IC50 > 10 µM', tone: 'critical' };
+  if (pic50 >= 8) return { key: 'drug-like', label: 'Drug-like potency', detail: 'IC50 at or below 10 nM, the range approved gliflozins occupy', tone: 'good' };
+  if (pic50 >= 7) return { key: 'potent', label: 'Potent', detail: 'IC50 at or below 100 nM, the screening cut-off used in this study', tone: 'good' };
+  if (pic50 >= 6) return { key: 'moderate', label: 'Moderate', detail: 'IC50 between 0.1 and 1 µM', tone: 'warn' };
+  if (pic50 >= 5) return { key: 'weak', label: 'Weak', detail: 'IC50 between 1 and 10 µM', tone: 'warn' };
+  return { key: 'inactive', label: 'Not promising', detail: 'IC50 above 10 µM', tone: 'bad' };
 }
 
-/** Format IC50 dengan satuan yang mudah dibaca. */
+/** Format an IC50 with a readable unit. */
 export function formatIC50(nM) {
   if (!Number.isFinite(nM)) return '-';
   if (nM >= 1e6) return `${(nM / 1e6).toFixed(nM / 1e6 >= 100 ? 0 : 1)} mM`;

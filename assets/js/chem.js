@@ -1,14 +1,14 @@
 /**
  * chem.js — lapisan kimia NusaScreen (berjalan penuh di browser)
  *
- * Membungkus RDKit WebAssembly (MinimalLib) untuk: validasi & standarisasi SMILES,
+ * Wraps RDKit WebAssembly (MinimalLib) for SMILES validation and standardisation,
  * deskriptor fisikokimia, fingerprint, InChIKey, gambar struktur 2D, dan pencarian
  * substruktur SMARTS.
  *
- * KONTRAK FITUR (harus sama dengan tools/export_model_to_web.py):
+ * FEATURE CONTRACT (must match tools/export_model_to_web.py):
  *   Multi-FP(web) = Morgan(r=2, 2048) + AtomPair(2048) + TopologicalTorsion(2048) + MACCS(167)
  *                 = 6311 bit, BINER, includeChirality = false
- * Indeks bit RDKit-JS sudah diverifikasi sama persis dengan RDKit-Python pada konfigurasi ini.
+ * RDKit-JS bit indices were verified identical to RDKit-Python under this configuration.
  */
 
 export const FEATURE_BLOCKS = [
@@ -24,8 +24,8 @@ let loading = null;
 
 /**
  * Memuat RDKit WASM satu kali.
- * Jika `globalThis.__RDKIT__` sudah diisi (dipakai oleh skrip pengujian di Node,
- * atau bila modul RDKit sudah dimuat lebih dulu), instance itu langsung dipakai.
+ * If `globalThis.__RDKIT__` is already set (the Node test script does this, as does
+ * a page that loaded RDKit earlier), that instance is used as it stands.
  */
 export function initChem() {
   if (RDKit) return Promise.resolve(RDKit);
@@ -47,7 +47,7 @@ export function initChem() {
         })
         .catch(reject);
     };
-    script.onerror = () => reject(new Error('Gagal memuat assets/vendor/RDKit_minimal.js'));
+    script.onerror = () => reject(new Error('Could not load assets/vendor/RDKit_minimal.js'));
     document.head.appendChild(script);
   });
   return loading;
@@ -96,7 +96,7 @@ function qmol(smarts) {
 }
 
 /**
- * Cocokkan daftar pola SMARTS pada satu molekul.
+ * Match a list of SMARTS patterns against one molecule.
  * @returns {Map<string, number>} smarts -> jumlah kecocokan
  */
 export function matchSmarts(mol, smartsList) {
@@ -113,7 +113,7 @@ export function matchSmarts(mol, smartsList) {
   return hits;
 }
 
-/** Atom-atom yang cocok dengan satu pola (untuk penyorotan pada gambar). */
+/** The atoms one pattern matches, for highlighting in the drawing. */
 export function matchAtoms(mol, smarts) {
   const q = qmol(smarts);
   if (!q) return [];
@@ -128,22 +128,22 @@ export function matchAtoms(mol, smarts) {
 
 /**
  * Baca satu SMILES dan hitung semua turunannya.
- * Mengembalikan objek biasa (tanpa pointer WASM) + fungsi untuk menggambar.
+ * Returns a plain object, free of WASM pointers, plus a function that draws it.
  */
 export function readSmiles(input, opts = {}) {
   const smiles = String(input || '').trim();
-  if (!smiles) return { ok: false, error: 'SMILES kosong', input: smiles };
+  if (!smiles) return { ok: false, error: 'Empty SMILES', input: smiles };
   if (smiles.length > 600) return { ok: false, error: 'SMILES terlalu panjang (maksimum 600 karakter)', input: smiles };
 
   let mol = null;
   try {
     mol = RDKit.get_mol(smiles);
   } catch (e) {
-    return { ok: false, error: 'SMILES tidak dapat dibaca RDKit', input: smiles };
+    return { ok: false, error: 'RDKit could not read this SMILES', input: smiles };
   }
   if (!mol || !mol.is_valid()) {
     if (mol) mol.delete();
-    return { ok: false, error: 'SMILES tidak valid', input: smiles };
+    return { ok: false, error: 'Not a valid SMILES string', input: smiles };
   }
 
   try {
@@ -168,7 +168,7 @@ export function readSmiles(input, opts = {}) {
     let inchikey = '';
     try { inchikey = RDKit.get_inchikey_for_inchi(working.get_inchi()); } catch (_) { inchikey = ''; }
 
-    // jumlah atom karbon = atom berat - heteroatom (dipakai aturan Muegge)
+    // carbon count = heavy atoms minus heteroatoms, which the Muegge rule needs
     const numCarbon = Math.max(0, (desc.NumHeavyAtoms || 0) - (desc.NumHeteroatoms || 0));
     const result = {
       ok: true,
@@ -210,7 +210,7 @@ export function readSmiles(input, opts = {}) {
     return result;
   } catch (e) {
     try { mol.delete(); } catch (_) { /* noop */ }
-    return { ok: false, error: `Gagal memproses molekul: ${e.message}`, input: smiles };
+    return { ok: false, error: `Could not process this molecule: ${e.message}`, input: smiles };
   }
 }
 
@@ -248,14 +248,14 @@ export function drawSvg(parsed, { width = 420, height = 300, highlightAtoms = []
   }
 }
 
-/** Bebaskan memori WASM. Wajib dipanggil setelah selesai memakai hasil readSmiles. */
+/** Free the WASM memory. Must be called once a readSmiles result is finished with. */
 export function release(parsed) {
   try { parsed?._holder?.mol?.delete(); } catch (_) { /* noop */ }
   try { parsed?._holder?.extra?.delete(); } catch (_) { /* noop */ }
   if (parsed?._holder) parsed._holder = null;
 }
 
-/** Jalankan fungsi pada molekul lalu otomatis bebaskan memorinya. */
+/** Run a function on a molecule, then free its memory automatically. */
 export function withMolecule(smiles, fn) {
   const parsed = readSmiles(smiles);
   try { return fn(parsed); } finally { release(parsed); }

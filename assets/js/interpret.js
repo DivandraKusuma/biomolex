@@ -1,195 +1,203 @@
 /**
- * interpret.js — penerjemah angka menjadi kalimat
+ * interpret.js, turning numbers into sentences
  *
- * Tugas modul ini: mengubah hasil hitungan menjadi penjelasan yang bisa dibaca
- * siswa SMA dan juri tanpa latar belakang kimia komputasi. Semua kalimat
- * dibangun dari ambang yang eksplisit sehingga tetap bisa diperiksa ulang.
+ * Written to be read by a judge with a chemistry background and by a student
+ * without one. Every sentence is built from a stated threshold, so any claim
+ * here can be traced back to a number on screen.
  */
 
 import { formatIC50 } from './model.js';
 import { ALERTS } from './tox.js';
 
-const nf = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d).replace('.', ',') : '-');
+const n2 = (v) => (Number.isFinite(v) ? v.toFixed(2) : ',');
 
-/* ----------------------------------------------------------- satu kalimat */
+/* ───────────────────────────────────────────────── the one-line verdict */
 
-export function headline(pred, admet, tox) {
-  const p = pred.potencyClass.key;
-  const lipinski = admet.rules[0].pass;
-  const toxOk = !tox || tox.overall.level <= 1;
-
-  if (p === 'sangat-poten' || p === 'poten') {
-    if (pred.confidence === 'rendah') {
-      return { tone: 'warning', icon: 'alert',
-        text: 'Prediksinya kuat, tapi bentuk molekulnya jauh berbeda dari semua senyawa yang pernah dipelajari model — hasilnya belum bisa dipegang.' };
-    }
-    if (lipinski && toxOk) {
-      return { tone: 'good', icon: 'check',
-        text: 'Kandidat menarik: diperkirakan kuat menghambat SGLT2, mirip senyawa yang sudah dikenal, dan belum ada tanda bahaya.' };
-    }
-    return { tone: 'serious', icon: 'alert',
-      text: 'Diperkirakan kuat menghambat SGLT2, tapi ada catatan pada sifat obat atau tanda bahayanya.' };
-  }
-  if (p === 'sedang') {
-    return { tone: 'warning', icon: 'info',
-      text: 'Kekuatannya sedang — cocok sebagai titik awal untuk dimodifikasi, belum untuk jadi kandidat utama.' };
-  }
-  return { tone: 'neutral', icon: 'info',
-    text: 'Tidak diprioritaskan sebagai penghambat SGLT2 menurut prediksi model.' };
-}
-
-/* ----------------------------------------------------- bagian per langkah */
-
-export function potencyText(pred) {
-  const ic = formatIC50(pred.ic50nM);
-  const lo = formatIC50(pred.ic50High);
-  const hi = formatIC50(pred.ic50Low);
+export function verdict(pred, admet, tox) {
   const k = pred.potencyClass.key;
+  const clean = !tox || tox.overall.level <= 1;
+  const lipinski = admet.lipinski.pass;
 
-  let arti;
-  if (k === 'sangat-poten') {
-    arti = 'Sekuat obat diabetes yang sudah beredar di apotek. Hanya butuh kadar sangat kecil untuk menghambat separuh kerja SGLT2.';
-  } else if (k === 'poten') {
-    arti = 'Melewati ambang yang dipakai penelitian ini untuk menyebut sebuah senyawa "layak diuji di laboratorium" (IC₅₀ ≤ 100 nM).';
-  } else if (k === 'sedang') {
-    arti = 'Ada efeknya, tapi masih 10–100 kali lebih lemah daripada obat yang beredar. Biasanya senyawa seperti ini dimodifikasi dulu strukturnya.';
-  } else if (k === 'lemah') {
-    arti = 'Efeknya kecil untuk ukuran penghambat SGLT2. Perlu perubahan struktur yang cukup besar agar berguna.';
-  } else {
-    arti = 'Model memperkirakan senyawa ini praktis tidak menghambat SGLT2.';
+  if (k === 'drug-like' || k === 'potent') {
+    if (pred.confidence === 'low') {
+      return {
+        tone: 'warn',
+        text: 'Predicted potent, but the structure sits outside the chemistry this model has seen. Treat the number as a lead to verify, not a result.',
+      };
+    }
+    if (lipinski && clean) {
+      return {
+        tone: 'good',
+        text: 'Worth following up: potent prediction, close enough to known chemistry to be credible, and no structural liabilities flagged.',
+      };
+    }
+    return {
+      tone: 'warn',
+      text: 'Potency looks promising, but the physicochemical profile or the structural alerts need resolving first.',
+    };
   }
-
-  return {
-    ringkas: `IC₅₀ sekitar <b>${ic}</b> (pIC₅₀ ${nf(pred.pic50)})`,
-    arti,
-    rentang: `Karena model punya rata-rata meleset sekitar ${nf(pred.sd)} satuan pIC₅₀, angkanya sebaiknya dibaca sebagai rentang <b>${lo} – ${hi}</b>, bukan satu nilai pasti.`,
-    apaItu: 'IC₅₀ adalah kadar obat yang dibutuhkan untuk menghambat separuh kerja protein. Makin kecil angkanya, makin kuat obatnya.',
-  };
+  if (k === 'moderate') {
+    return { tone: 'neutral', text: 'Moderate activity. Useful as a starting point for modification rather than as a candidate.' };
+  }
+  return { tone: 'neutral', text: 'Not a priority for SGLT2 on this prediction.' };
 }
 
-export function confidenceText(pred) {
-  const sim = nf(pred.similarity);
-  const near = pred.nearest;
-  const nearTxt = near
-    ? `Senyawa terdekat di data latih adalah <span class="mono">${near.label}</span>${Number.isFinite(near.pic50) ? `, yang hasil percobaannya pIC₅₀ ${nf(near.pic50)}` : ''}.`
+/* ─────────────────────────────────────────────────────────── potency */
+
+export function potency(pred, anchors = []) {
+  const k = pred.potencyClass.key;
+  const meaning = {
+    'drug-like': 'That is the range approved gliflozins occupy. A compound this tight blocks half the transporter at single-digit nanomolar concentrations.',
+    potent: 'That clears the 100 nM cut-off this study uses to shortlist a compound for laboratory testing.',
+    moderate: 'Active, but ten to a hundred times weaker than the marketed drugs. Compounds in this range are usually modified before they are tested.',
+    weak: 'Weak for an SGLT2 inhibitor. It would need substantial structural change to be useful.',
+    inactive: 'The model does not expect meaningful SGLT2 inhibition.',
+  }[k];
+
+  const comparison = anchors.length === 2
+    ? `For scale, ${anchors[0].label.toLowerCase()} measures ${formatIC50(10 ** (9 - anchors[0].pic50))} and ${anchors[1].label.toLowerCase()} measures ${formatIC50(10 ** (9 - anchors[1].pic50))} in the same assay data.`
     : '';
 
-  if (pred.confidence === 'tinggi') {
-    return {
-      judul: 'Bisa dipegang',
-      arti: `Kemiripan bentuk molekul ini dengan senyawa yang sudah dipelajari model mencapai <b>${sim}</b> dari 1,00. Pada tingkat kemiripan ini, model paling jarang meleset.`,
-      detail: nearTxt,
-    };
-  }
-  if (pred.confidence === 'sedang') {
-    return {
-      judul: 'Cukup bisa dipegang',
-      arti: `Kemiripannya <b>${sim}</b> dari 1,00. Model masih berada di wilayah yang wajar, tapi melesetnya hampir dua kali lebih besar dibanding senyawa yang sangat mirip.`,
-      detail: nearTxt,
-    };
-  }
   return {
-    judul: 'Perlu hati-hati',
-    arti: `Kemiripannya hanya <b>${sim}</b> dari 1,00, di bawah batas 0,30. Artinya model <b>belum pernah melihat</b> bentuk molekul seperti ini, jadi angka di atas hanyalah dugaan kasar.`,
-    detail: `${nearTxt} Ini bukan kelemahan yang disembunyikan: justru inilah yang membuat hasil penelitian bisa dipercaya, karena setiap prediksi datang dengan label kejujurannya sendiri.`,
+    meaning,
+    comparison,
+    range: `Typical error at this similarity is ${n2(pred.sd)} log units, so the useful reading is the interval ${formatIC50(pred.ic50Low)} to ${formatIC50(pred.ic50High)} rather than a single figure.`,
+    whatIsIc50: 'IC₅₀ is the concentration that blocks half the transporter. Lower means more potent. pIC₅₀ is its negative logarithm, so each whole step is a tenfold change in potency.',
   };
 }
 
-export function admetText(admet) {
-  const { rulesSummary, absorption, bbb, solubility } = admet;
-  const gagal = admet.rules.filter((r) => !r.pass).map((r) => r.name);
-  const bagian = [];
+/* ──────────────────────────────────────────────────────── confidence */
 
-  bagian.push(`Senyawa ini lolos <b>${rulesSummary.pass} dari ${rulesSummary.total}</b> aturan "mirip obat"`
-    + (gagal.length ? `, dan belum lolos pada ${gagal.join(', ')}.` : ' — semuanya lolos.'));
-  bagian.push(`Kalau diminum, penyerapannya di usus diperkirakan <b>${absorption.level.toLowerCase()}</b>.`);
-  bagian.push(bbb.level === 'Kemungkinan kecil'
-    ? 'Senyawa ini diperkirakan <b>tidak masuk ke otak</b>. Untuk obat SGLT2 itu kabar baik, karena targetnya ada di ginjal, bukan di otak.'
-    : 'Senyawa ini <b>mungkin bisa masuk ke otak</b>. Untuk obat yang targetnya di ginjal, hal ini perlu diperhatikan.');
-  bagian.push(`Kelarutannya dalam air diperkirakan "${solubility.level.toLowerCase()}".`);
-  return bagian.join(' ');
+export function confidence(pred) {
+  const nearest = pred.nearest;
+  const who = nearest
+    ? `The closest training compound is ${nearest.named ? nearest.display : `an unnamed research compound (${nearest.id})`}${Number.isFinite(nearest.pic50) ? `, measured at pIC₅₀ ${n2(nearest.pic50)}` : ''}.`
+    : '';
+
+  if (pred.confidence === 'high') {
+    return {
+      heading: 'Inside the model domain',
+      body: `Nearest-neighbour similarity is ${n2(pred.similarity)}, above the 0.50 cut-off. Across the held-out test set, predictions in this band carried the smallest error. ${who}`,
+    };
+  }
+  if (pred.confidence === 'moderate') {
+    return {
+      heading: 'At the edge of the domain',
+      body: `Nearest-neighbour similarity is ${n2(pred.similarity)}, between the 0.30 and 0.50 cut-offs. Error in this band ran noticeably higher than for close analogues. ${who}`,
+    };
+  }
+  return {
+    heading: 'Outside the model domain',
+    body: `Nearest-neighbour similarity is only ${n2(pred.similarity)}, below the 0.30 cut-off. The model has not seen this kind of scaffold, so the prediction is an extrapolation. ${who}`,
+  };
 }
 
-export function toxText(tox) {
+/* ────────────────────────────────────────────────────────────── ADMET */
+
+export function admetSummary(a) {
+  const parts = [];
+  parts.push(a.lipinski.pass
+    ? `Passes the rule of five${a.lipinski.violations ? ` with ${a.lipinski.violations} violation, within the one allowed` : ' outright'}.`
+    : `Fails the rule of five with ${a.lipinski.violations} violations.`);
+  parts.push(`${a.others.passed} of the ${a.others.total} further rule sets are satisfied.`);
+  parts.push(`Gastrointestinal absorption is estimated ${a.absorption.level.toLowerCase()}, ${a.absorption.basis}.`);
+  parts.push(a.bbb.level === 'Unlikely'
+    ? 'Brain penetration is unlikely, which suits a target that sits in the kidney.'
+    : 'Brain penetration is possible, which is worth watching for a kidney-targeted drug.');
+  parts.push(`Aqueous solubility is estimated at log S ${n2(a.solubility.logS)} (${a.solubility.level.toLowerCase()}).`);
+  return parts.join(' ');
+}
+
+/* ─────────────────────────────────────────────────────────── alerts */
+
+export function toxSummary(tox) {
   if (!tox) return '';
   if (tox.clean) {
-    return `Dari ${ALERTS.length} pola gugus bermasalah yang dicek, <b>tidak satu pun ditemukan</b> pada senyawa ini. `
-      + 'Ini pertanda bagus untuk penyaringan awal, tapi bukan jaminan aman: banyak jenis racun tidak terlihat hanya dari bentuk molekul.';
+    return `None of the ${ALERTS.length} substructure patterns matched, and the hERG screen stayed quiet. That is a good sign for a first pass, though many toxicity mechanisms leave no structural trace.`;
   }
-  const nama = tox.alerts.map((a) => a.name);
-  const berat = tox.alerts.filter((a) => a.severity === 3).map((a) => a.name);
-  let s = `Ditemukan <b>${tox.nAlerts} gugus yang perlu dicek</b>: ${nama.join(', ')}. `;
-  if (berat.length) s += `Yang paling perlu diperhatikan adalah ${berat.join(' dan ')}, karena gugus itu reaktif dan banyak dibahas di literatur toksikologi. `;
+  const names = tox.alerts.map((a) => a.name);
+  const severe = tox.alerts.filter((a) => a.severity === 3).map((a) => a.name);
+  const parts = [`${tox.nAlerts} substructure ${tox.nAlerts === 1 ? 'pattern' : 'patterns'} matched: ${names.join(', ')}.`];
+  if (severe.length) parts.push(`${severe.join(' and ')} ${severe.length === 1 ? 'carries' : 'carry'} the heaviest weight in the toxicology literature.`);
   if (tox.alerts.some((a) => ['katekol', 'hidrokuinon', 'tiofen'].includes(a.key))) {
-    s += 'Perlu dicatat: sebagian gugus ini (misalnya katekol) sangat umum pada senyawa alami dan bahkan ada pada obat yang beredar, jadi tidak otomatis berarti berbahaya. ';
+    parts.push('Some of these are common in natural products and in marketed drugs, so they flag a question rather than a failure.');
   }
-  if (tox.herg.flagged) s += 'Penyaring awal risiko jantung (hERG) juga menyala. ';
-  s += 'Semua temuan ini berbasis aturan bentuk molekul dan wajib dicek ulang di ProTox.';
-  return s;
+  if (tox.herg.flagged) parts.push('The hERG screen also fired.');
+  parts.push('All of this is structural pattern matching and needs confirming in ProTox.');
+  return parts.join(' ');
 }
 
-export function plantText(plant, inchikey) {
+/* ──────────────────────────────────────────────────────────── plants */
+
+export function plantSummary(plant, inchikey) {
   if (!plant) return '';
   if (plant.status === 'no_key') {
-    return 'Kode identitas molekul (InChIKey) gagal dihitung, jadi penelusuran tumbuhan tidak bisa dilakukan. Ini berbeda dari "tidak ditemukan".';
-  }
-  if (plant.status === 'ibfi_found' || plant.status === 'ibfi_skeleton') {
-    const ib = plant.ibfi;
-    const liveCount = Array.isArray(ib?.plants) ? ib.plants.length : 0;
-    const base = plant.status === 'ibfi_skeleton'
-      ? `Kerangka molekulnya cocok dengan entri IBFI <b>${ib?.name || inchikey}</b> (susunan atom sama, arah ruang berbeda). `
-      : `Senyawa ini tercatat di indeks IBFI sebagai <b>${ib?.name || inchikey}</b>${ib?.np_class ? ` (${ib.np_class})` : ''}. `;
-    if (liveCount > 0) {
-      return `${base}Ditemukan <b>${liveCount} catatan tumbuhan sumber</b> langsung dari basis data IBFI.`;
-    }
-    return `${base}Tercatat memiliki <b>${ib?.species_count || 0} sumber spesies</b> di indeks IBFI — buka tautan IBFI atau jalankan backend Python untuk menarik daftar spesies lengkapnya.`;
+    return 'The InChIKey could not be computed, so the source lookup could not run. That is different from finding nothing.';
   }
   if (plant.status === 'not_in_index') {
-    return `Senyawa dengan kode <span class="mono">${inchikey}</span> <b>belum ada di indeks tumbuhan</b> aplikasi ini. `
-      + 'Artinya belum tercatat di daftar kami — bukan berarti tidak ada di alam. Gunakan tombol verifikasi untuk mencarinya di IBFI dan COCONUT.';
+    return `No record for InChIKey ${inchikey} in the local index. That means it is not catalogued here, not that it is absent from nature. The verification links search KNApSAcK and COCONUT directly.`;
   }
   const rec = plant.record;
-  const id = rec.plants.filter((p) => p.indonesia);
-  const luar = rec.plants.filter((p) => !p.indonesia);
-  let s = plant.status === 'skeleton'
-    ? `Kerangka molekulnya cocok dengan <b>${rec.compound}</b> (susunan atomnya sama, hanya arah ruangnya berbeda). `
-    : `Senyawa ini dikenali sebagai <b>${rec.compound}</b>${rec.class ? `, golongan ${rec.class.toLowerCase()}` : ''}. `;
-  if (id.length) {
-    s += `Tercatat ada pada <b>${id.length} tumbuhan yang tumbuh di Indonesia</b>: `
-      + `${id.map((p) => `${p.local || p.species}`).join(', ')}. `
-      + 'Ketersediaan bahan baku lokal seperti ini penting, karena memperbesar peluang senyawanya benar-benar diteliti di Indonesia.';
-  } else if (luar.length) {
-    s += `Sumber yang tercatat hanya dari luar Indonesia (${luar.map((p) => p.species).join(', ')}).`;
+  const local = rec.plants.filter((p) => p.indonesia);
+  const abroad = rec.plants.filter((p) => !p.indonesia);
+  const head = plant.status === 'skeleton'
+    ? `The skeleton matches ${rec.compound}; the stereochemistry differs.`
+    : `Identified as ${rec.compound}${rec.class ? `, a ${rec.class.toLowerCase()}` : ''}.`;
+  if (local.length) {
+    return `${head} Recorded in ${local.length} ${local.length === 1 ? 'species' : 'species'} growing in Indonesia: ${local.map((p) => `${p.local || p.species}`).join(', ')}. Local supply matters here, because it decides whether the compound can realistically be sourced and tested in-country.`;
   }
-  return s;
+  if (abroad.length) {
+    return `${head} The recorded sources are all outside Indonesia (${abroad.map((p) => p.species).join(', ')}).`;
+  }
+  return head;
 }
 
+/* ──────────────────────────────────────────────────── what comes next */
+
+/**
+ * Next steps are split by who does them. The brief asked for the post-assay
+ * path to be explicit, so wet-lab work is named as wet-lab work rather than
+ * folded into a single list of suggestions.
+ */
 export function nextSteps(pred, admet, tox) {
-  const steps = [];
-  if (pred.pic50 >= 7 && pred.confidence !== 'rendah') {
-    steps.push('Lanjutkan ke simulasi penambatan molekuler (docking) untuk melihat bagaimana senyawa ini menempel pada SGLT2.');
-    steps.push('Usulkan uji penghambatan penyerapan glukosa di laboratorium.');
+  const computational = [];
+  const laboratory = [];
+
+  if (pred.pic50 >= 7 && pred.confidence !== 'low') {
+    computational.push('Dock the compound against the SGLT2 structure (PDB 7VSI) to check the binding pose is consistent with the predicted affinity.');
+    laboratory.push('Run a cell-based glucose uptake assay to measure IC₅₀ directly.');
+    laboratory.push('Counter-screen against SGLT1, selectivity over the intestinal transporter is what separates a usable inhibitor from a liability.');
   } else if (pred.pic50 >= 7) {
-    steps.push('Cari dulu senyawa sejenis yang sudah punya data percobaan, untuk memastikan prediksi ini masuk akal.');
-    steps.push('Jalankan docking sebagai pemeriksaan kedua sebelum mengusulkan uji laboratorium.');
+    computational.push('Find measured analogues of this scaffold before trusting the number; the model is extrapolating.');
+    computational.push('Use docking as an independent second opinion.');
   } else if (pred.pic50 >= 6) {
-    steps.push('Coba modifikasi struktur, misalnya menambah gugus gula atau cincin aromatik yang khas pada penghambat SGLT2.');
+    computational.push('Explore modifications around the sugar and aryl positions, the two features that drive binding in this class.');
   } else {
-    steps.push('Belum perlu diprioritaskan untuk SGLT2. Kalau senyawanya menarik karena alasan lain, pertimbangkan target protein yang berbeda.');
+    computational.push('Deprioritise for SGLT2. If the compound is interesting for other reasons, test it against a different target.');
   }
-  if (!admet.rules[0].pass || admet.absorption.level === 'Rendah') {
-    steps.push('Perbaiki sifat fisikokimia yang belum lolos agar peluang diserap tubuh meningkat.');
+
+  if (!admet.lipinski.pass || admet.absorption.level === 'Low') {
+    computational.push('Address the physicochemical properties that failed before investing in synthesis.');
   }
-  if (tox && tox.nAlerts > 0) steps.push('Cek ulang gugus bermasalahnya di ProTox 3.0.');
-  steps.push('Bandingkan hasil ADMET aplikasi ini dengan SwissADME sebagai pemeriksaan silang.');
-  return steps;
+  if (tox && tox.nAlerts > 0) {
+    laboratory.push('Confirm the flagged substructures in ProTox, then in an Ames test if mutagenicity endpoints were raised.');
+  }
+  computational.push('Cross-check the ADMET profile against SwissADME.');
+
+  if (laboratory.length) {
+    laboratory.push('Confirm the compound is actually present in the proposed plant source, and at a workable yield, before planning isolation.');
+  }
+
+  return { computational, laboratory };
 }
 
-/** Ringkasan satu baris untuk tabel analisis massal. */
+/** One line per row for the batch table title attribute. */
 export function rowSummary(row) {
-  if (!row.ok) return 'SMILES tidak bisa dibaca.';
-  return [`pIC₅₀ ${nf(row.pic50)} (${formatIC50(row.ic50nM)})`,
-    `kepercayaan ${row.confidence}`,
-    row.lipinski ? 'lolos Lipinski' : 'belum lolos Lipinski',
-    row.nAlerts === 0 ? 'tanpa tanda bahaya' : `${row.nAlerts} tanda bahaya`].join(' · ');
+  if (!row.ok) return 'SMILES could not be parsed.';
+  return [
+    `pIC50 ${n2(row.pic50)} (${formatIC50(row.ic50nM)})`,
+    `${row.confidence} confidence`,
+    row.lipinski ? 'passes Lipinski' : 'fails Lipinski',
+    row.nAlerts === 0 ? 'no structural alerts' : `${row.nAlerts} structural alerts`,
+  ].join(' · ');
 }

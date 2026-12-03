@@ -1,14 +1,16 @@
 /**
  * viewer3d.js — penampil molekul 3D interaktif
  *
- * Menggambar konformer 3D hasil perhitungan RDKit (ETKDG + MMFF94) ke elemen
- * <canvas>. Tidak memakai pustaka luar: atom digambar sebagai bola bergradien
- * dan ikatan sebagai batang, lalu seluruhnya diurutkan menurut kedalaman
- * (algoritma pelukis) sehingga bagian yang lebih dekat menutupi yang jauh.
+ * Draws a 3D conformer computed by RDKit (ETKDG + MMFF94) onto a <canvas>.
+ * No outside library: atoms are drawn as gradient spheres and bonds as rods,
+ * then everything is sorted by depth (the painter's algorithm) so that nearer
+ * parts cover the ones behind them.
  *
- * Interaksi: seret untuk memutar, gulir untuk memperbesar, lepas untuk kembali
- * berputar otomatis. Mendukung sentuhan pada ponsel.
+ * Interaction: drag to rotate, scroll to zoom, release to resume the slow spin.
+ * Touch works on phones.
  */
+
+import { onFrame, prefersReducedMotion } from './ticker.js';
 
 const DEG = Math.PI / 180;
 
@@ -22,7 +24,7 @@ function rotate(p, rx, ry) {
   return [x1, y2, z2];
 }
 
-/** Campur warna dengan hitam/putih untuk memberi kesan kedalaman. */
+/** Mix a colour towards black or white to suggest depth. */
 function shade(hex, amount) {
   const n = parseInt(hex.slice(1), 16);
   let r = (n >> 16) & 255; let g = (n >> 8) & 255; let b = n & 255;
@@ -68,7 +70,7 @@ export function createViewer(canvas, opts = {}) {
     const unit = (Math.min(W, H) / 2) * 0.82 * state.zoom / (scale || 4);
     const cx = W / 2; const cy = H / 2;
 
-    // 1. putar seluruh atom dan proyeksikan ke layar
+    // 1. rotate every atom and project it to the screen
     const pts = atoms.map((a) => {
       const p = rotate(a.p, state.rx, state.ry);
       return { x: cx + p[0] * unit, y: cy - p[1] * unit, z: p[2], a };
@@ -78,7 +80,7 @@ export function createViewer(canvas, opts = {}) {
     const zSpan = (zMax - zMin) || 1;
     const depth = (z) => (z - zMin) / zSpan;          // 0 = paling jauh, 1 = paling dekat
 
-    // 2. kumpulkan objek gambar (ikatan + atom) lalu urutkan menurut kedalaman
+    // 2. collect the drawables (bonds and atoms) and sort them by depth
     const items = [];
     for (const b of bonds) {
       const p1 = pts[b.a]; const p2 = pts[b.b];
@@ -93,7 +95,7 @@ export function createViewer(canvas, opts = {}) {
       if (it.kind === 'bond') {
         const d = depth(it.z);
         const w = bondW * (0.72 + 0.38 * d);
-        // tiap separuh ikatan diwarnai sesuai atom ujungnya
+        // each half of a bond takes the colour of the atom at its end
         const mx = (it.p1.x + it.p2.x) / 2; const my = (it.p1.y + it.p2.y) / 2;
         for (const [from, to] of [[it.p1, { x: mx, y: my }], [it.p2, { x: mx, y: my }]]) {
           ctx.strokeStyle = shade(from.a.c, -0.30 + 0.34 * d);
@@ -120,7 +122,7 @@ export function createViewer(canvas, opts = {}) {
         g.addColorStop(1, shade(p.a.c, -0.40 + 0.18 * d));
         ctx.fillStyle = g;
         ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
-        // kilau kecil supaya terlihat seperti bola
+        // a small highlight, so it reads as a sphere
         ctx.fillStyle = `rgba(255,255,255,${0.16 + 0.16 * d})`;
         ctx.beginPath(); ctx.arc(p.x - r * 0.34, p.y - r * 0.38, r * 0.26, 0, Math.PI * 2); ctx.fill();
 
@@ -134,13 +136,12 @@ export function createViewer(canvas, opts = {}) {
     }
   }
 
-  function loop() {
-    if (state.spin && !state.dragging && !state.hidden) {
-      state.ry += state.speed;
-      draw();
-    }
-    state.raf = requestAnimationFrame(loop);
-  }
+  // One shared clock: this never opens a requestAnimationFrame loop of its own.
+  const unsubscribe = onFrame((dt) => {
+    if (!state.spin || state.dragging || state.hidden || prefersReducedMotion()) return;
+    state.ry += state.speed * dt * 60;
+    draw();
+  });
 
   /* ------------------------------------------------------------ interaksi */
   const onDown = (e) => {
@@ -177,13 +178,13 @@ export function createViewer(canvas, opts = {}) {
   const ro = new ResizeObserver(() => draw());
   ro.observe(canvas);
 
-  // hemat tenaga: berhenti menggambar saat kanvas tidak terlihat di layar
+  // save power: stop drawing while the canvas is off screen
   const io = new IntersectionObserver((entries) => {
     state.hidden = !entries[0].isIntersecting;
   }, { threshold: 0.02 });
   io.observe(canvas);
 
-  state.raf = requestAnimationFrame(loop);
+  draw();
 
   return {
     setMolecule(mol) { state.mol = mol; state.ry = 0.5; state.rx = -0.26; draw(); },
@@ -192,7 +193,7 @@ export function createViewer(canvas, opts = {}) {
     reset() { state.rx = -0.26; state.ry = 0.5; state.zoom = opts.zoom ?? 1; draw(); },
     redraw: draw,
     destroy() {
-      cancelAnimationFrame(state.raf);
+      unsubscribe();
       ro.disconnect(); io.disconnect();
       canvas.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);

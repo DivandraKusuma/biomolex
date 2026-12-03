@@ -1,150 +1,128 @@
-# Panduan Deploy
+# Deploying
 
-BioMoleX mendukung dua mode sekaligus:
-1. **Mode Hybrid / Full-Stack (`server.py` di Lokal atau Railway)** — menjalankan model eksak `Project-SGLT2` (`Multi-FP count + chirality MinMax-SVR` + 4 model pembanding: `SVR-Tanimoto`, `Random Forest`, `XGBoost`, `LightGBM`), konformer 3D real-time, dan penelusuran spesies IBFI langsung.
-2. **Mode Statis Murni (Vercel / Netlify / GitHub Pages / Luring)** — tanpa server Python; otomatis memakai model RDKit WebAssembly di peramban (`data/model.json`) beserta indeks lokal `data/ibfi_index.json` dan `data/screening_top.json`.
+BioMoleX is a static site: HTML, CSS, ES modules and data files. There is no build
+step, no server code and no environment variables. Any host that serves files will
+serve it.
 
 ---
 
-## 0. Menjalankan Backend Project-SGLT2 di Lokal & Railway
+## 0. One thing to change first
 
-### Di laptop (lokal)
+Five files carry a placeholder production URL, `https://biomolex.vercel.app`. Replace it with
+your real one after the first deploy, or the social preview and the sitemap will point at the
+wrong host:
 
-```bash
-cd biomolex
-pip install -r requirements.txt
-python server.py
-# buka http://localhost:5000
+```
+index.html      og:url, og:image, twitter:image, canonical, the JSON-LD block
+404.html        canonical
+robots.txt      the Sitemap line
+sitemap.xml     every <loc>
 ```
 
-### Deploy backend ke Railway
-
-Folder `biomolex/` sudah berisi `Procfile`, `railway.json`, `requirements.txt`, dan salinan mandiri seluruh `.joblib` di `models/`.
-1. Push folder `biomolex/` ke GitHub (pastikan `models/*.joblib` ikut ter-commit atau gunakan Git LFS bila repo besar).
-2. Buat proyek baru di [railway.app](https://railway.app) → **Deploy from GitHub repo**.
-3. Railway akan membaca `Procfile` & `railway.json` secara otomatis (`gunicorn server:app --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120`, healthcheck `/api/health`).
-4. Setelah aktif, kamu bisa membuka langsung URL Railway tersebut, atau menghubungkan frontend Vercel ke backend Railway dengan menambahkan parameter `?api=https://<app>.up.railway.app` (tersimpan di `localStorage`; pakai `?api=off` untuk kembali ke mode browser murni).
+The site works without this. Only link previews and search engines care.
 
 ---
 
-## 1. Vercel (direkomendasikan, gratis)
+## 1. Vercel (recommended, free)
 
-### Lewat terminal
+### From the terminal
 
 ```bash
 npm i -g vercel
 cd biomolex
-vercel login
-vercel --prod
+vercel
 ```
 
-Saat ditanya:
-
-| Pertanyaan | Jawaban |
+| Prompt | Answer |
 |---|---|
 | Set up and deploy? | `y` |
-| Which scope? | akun pribadimu |
+| Which scope? | your own account |
 | Link to existing project? | `n` |
 | Project name | `biomolex` |
 | In which directory is your code? | `./` |
 | Want to modify settings? | `n` |
 
-Selesai — URL `https://biomolex.vercel.app` langsung aktif.
+Then `vercel --prod` for the production URL.
 
-### Lewat GitHub (lebih mudah dirawat)
+### From GitHub (easier to maintain)
 
-1. Buat repositori baru di GitHub, unggah seluruh isi folder ini.
-2. Buka [vercel.com/new](https://vercel.com/new), pilih repositori tersebut.
-3. Framework Preset: **Other**. Build Command: **kosongkan**. Output Directory: **kosongkan**.
-4. Klik **Deploy**.
+Push the folder to a repository, then on vercel.com choose **Add New → Project**,
+import it, and deploy. Leave every build setting empty: framework preset **Other**,
+no build command, output directory `./`. Each push then redeploys itself.
 
-Setiap `git push` akan menerbitkan ulang otomatis.
+### About the large files
 
-### Berkas besar
-
-`assets/vendor/RDKit_minimal.wasm` (±7,5 MB) dan `data/model.json` (±3,1 MB)
-keduanya di bawah batas Vercel dan dikompres otomatis saat dikirim.
-`vercel.json` sudah mengatur MIME type `application/wasm` — tanpa itu peramban
-menolak memuat RDKit.
-
-Kalau memakai Git, pastikan keduanya ikut ter-*commit*:
-
-```bash
-git add -f assets/vendor/RDKit_minimal.wasm data/model.json
-```
-
-> Jangan meng-commit `data/NaturalCompounds_COCONUT.csv` (±1,5 GB).
-> Berkas itu sudah masuk `.gitignore`.
+`assets/vendor/RDKit_minimal.wasm` is about 7 MB and `data/model.json` about 3 MB.
+Both are well inside Vercel's limits. `vercel.json` already sets the WASM MIME type
+and long cache headers, which matters: served as the wrong type, the chemistry
+engine will not start.
 
 ---
 
 ## 2. Netlify
 
-Seret folder ini ke [app.netlify.com/drop](https://app.netlify.com/drop).
-Kalau `.wasm` gagal dimuat, tambahkan berkas `_headers`:
-
-```
-/assets/vendor/RDKit_minimal.wasm
-  Content-Type: application/wasm
-```
+Drag the folder onto app.netlify.com/drop, or connect the repository with no build
+command and `.` as the publish directory. Netlify serves `.wasm` correctly without
+configuration.
 
 ---
 
 ## 3. GitHub Pages
 
-```bash
-git init && git add -A && git commit -m "BioMoleX"
-git branch -M main
-git remote add origin https://github.com/<akun>/biomolex.git
-git push -u origin main
-```
+Push to a repository, then Settings → Pages → Deploy from a branch → `main` / root.
 
-Lalu **Settings → Pages → Source: main / (root)**.
-GitHub Pages sudah menyajikan `.wasm` dengan MIME type yang benar.
+One caveat: Pages serves from a subpath (`/<repo>/`), and every path in this app is
+relative, so it works — but check the Model page loads its data before relying on
+it in front of judges.
 
 ---
 
-## 4. Cadangan saat lomba: jalan tanpa internet
+## 4. Competition fallback: running with no internet
 
-Panitia kadang membatasi jaringan. Siapkan ini di laptop:
+The app needs no network once the files are on the machine:
 
 ```bash
 cd biomolex
-python -m http.server 8000
+python3 -m http.server 8400
 ```
 
-Buka `http://localhost:8000`. **Seluruh aplikasi berjalan sepenuhnya luring** —
-RDKit, model, konformer 3D, dan semua data ada di dalam folder. Yang butuh
-internet hanya tombol verifikasi ke SwissADME/ProTox.
+Open <http://localhost:8400>. Everything — RDKit, the model, the 3D conformers,
+the plant index — is in the folder.
+
+Copy the whole folder to a USB stick as well. If the venue's Wi-Fi fails, that
+stick is the demo.
 
 ---
 
-## 5. Tautan yang bisa disiapkan sebelumnya
+## 5. Links worth preparing in advance
 
-| Tautan | Hasil |
+| Link | What it does |
 |---|---|
-| `?view=analisis` | langsung membuka tab tertentu (`beranda`, `analisis`, `jelajah`, `model`) |
-| `?smiles=<SMILES>` | langsung menjalankan analisis satu senyawa |
-| `?view=analisis&demo=batch` | memuat 12 senyawa contoh dan memprosesnya |
-| `?theme=dark` / `?theme=light` | memaksa mode tertentu (berguna untuk menangkap gambar slide) |
+| `?view=analyse` | opens a tab directly (`overview`, `analyse`, `screening`, `model`) |
+| `?smiles=<SMILES>` | runs one compound straight away |
+| `?view=analyse&demo=batch` | loads twelve example compounds and processes them |
+| `?theme=dark` / `?theme=light` | forces a mode, useful when capturing slides |
 
-Contoh tautan demo phlorizin siap klik:
+A URL-encoded SMILES is safest. For phlorizin:
 
 ```
-https://biomolex.vercel.app/?smiles=OC%5BC%40H%5D1O%5BC%40%40H%5D(Oc2cc(O)cc(O)c2C(%3DO)CCc2ccc(O)cc2)%5BC%40H%5D(O)%5BC%40%40H%5D(O)%5BC%40%40H%5D1O
+?smiles=OC%5BC%40H%5D1O%5BC%40%40H%5D(Oc2cc(O)cc(O)c2C(%3DO)CCc2ccc(O)cc2)%5BC%40H%5D(O)%5BC%40%40H%5D(O)%5BC%40%40H%5D1O
 ```
+
+Put one of these behind each slide, so a demo never depends on typing a SMILES
+correctly under pressure.
 
 ---
 
-## 6. Daftar periksa sebelum presentasi
+## 6. Checklist before presenting
 
-- [ ] `node tools/selftest.mjs` lulus semua (44 lulus, 0 gagal)
-- [ ] Tab **Tentang model** menampilkan R² 0,73 dan badge "model asli"
-- [ ] Molekul 3D di Beranda berputar dan bisa diseret
-- [ ] Chip **Phlorizin** memberi IC₅₀ sekitar 59 nM dengan kepercayaan tinggi
-- [ ] Chip **SMILES keliru** menampilkan pesan galat yang rapi, bukan halaman rusak
-- [ ] Mode banyak senyawa: tombol **Muat 12 contoh** berjalan sampai selesai
-- [ ] Unduh CSV berfungsi dan terbuka rapi di Excel
-- [ ] Mode gelap dan terang keduanya terbaca
-- [ ] URL produksi dibuka di ponsel — tata letak tetap rapi
-- [ ] Cadangan luring (`python -m http.server`) sudah dicoba
+- [ ] The production URL opens on the venue's network, from a phone as well
+- [ ] The Model page badge reads *trained model*
+- [ ] Phlorizin returns about 59 nM and names both comparators
+- [ ] Caffeine returns low confidence rather than a high number
+- [ ] The malformed-input example reports an error rather than a result
+- [ ] The 3D viewer turns when dragged
+- [ ] Dark mode is readable on the actual projector
+- [ ] `localhost` is running in a second tab
+- [ ] The folder is on a USB stick
+- [ ] A made-up address such as /nope shows the designed 404, not the host's default

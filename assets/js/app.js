@@ -1,48 +1,83 @@
 /**
- * app.js — perakit antarmuka BioMoleX
+ * app.js — BioMoleX
  *
- * Seluruh aplikasi berjalan di peramban, tanpa server:
- *   RDKit WebAssembly  -> membaca SMILES, menghitung deskriptor dan fingerprint
- *   data/model.json    -> model Multi-FP + MinMax-SVR hasil latih (dijalankan ulang di JS)
- *   data/*.json        -> konformer 3D, indeks tumbuhan, angka validasi
+ * Everything runs in the browser. RDKit WebAssembly parses structures and
+ * computes descriptors, data/model.json carries the trained support-vector
+ * model, and the prediction formula is evaluated here in JavaScript.
  */
 
 import * as chem from './chem.js';
-import { Sglt2Model, formatIC50 } from './model.js';
-import { initBackend, predictViaApi, predictBatchViaApi } from './api.js';
+import { Sglt2Model, formatIC50, THRESHOLDS } from './model.js';
 import { computeAdmet, verificationLinks } from './admet.js';
 import { computeTox, highlightFor, ALERTS } from './tox.js';
 import { PlantIndex, STATUS_TEXT } from './plants.js';
 import { createViewer } from './viewer3d.js';
+import { onFrame, prefersReducedMotion } from './ticker.js';
 import { icon } from './icons.js';
 import * as C from './charts.js';
 import * as T from './interpret.js';
 
-/* ================================================================= keadaan */
+/* ═══════════════════════════════════════════════════════════════ state */
 
 const S = {
-  model: null, plants: null, mol3d: null, metrics: null, screening: null, testPreds: null,
-  backend: { available: false, baseUrl: '', health: null },
-  current: null, viewer: null, cardViewers: [],
-  batch: [], batchSort: { key: 'pic50', dir: -1 },
-  explorer: null, mode: 'single',
+  model: null, plants: null, mol3d: null, metrics: null, names: null,
+  testPreds: null, screening: null,
+  current: null, viewer: null, cardViewers: [], stopScan: null,
+  anchors: [], engine: 'idle', pending: null,
+  batch: [], explorer: null, mode: 'single',
 };
 
-const TABS = [
-  { id: 'beranda', label: 'Beranda', ic: 'grid' },
-  { id: 'analisis', label: 'Analisis', ic: 'scan' },
-  { id: 'jelajah', label: 'Jelajah', ic: 'leaf' },
-  { id: 'model', label: 'Tentang model', ic: 'chart' },
+/** The two compounds every reading is reported against. */
+const ANCHOR_IDS = [
+  ['CHEMBL245067', 'the natural product the whole drug class came from'],
+  ['CHEMBL429910', 'approved SGLT2 inhibitor'],
 ];
 
-/* --------------------------------------------------------------- utilitas */
+const VIEW_TITLE = {
+  overview: 'BioMoleX · SGLT2 affinity from a SMILES string',
+  analyse: 'Analyse a compound · BioMoleX',
+  screening: 'Screening result · BioMoleX',
+  model: 'How the model was built · BioMoleX',
+};
+
+const VIEWS = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'analyse', label: 'Analyse' },
+  { id: 'screening', label: 'Screening result', short: 'Screening' },
+  { id: 'model', label: 'Model' },
+];
+
+/* ─────────────────────────────────────────────────────────── utilities */
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const nf = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d).replace('.', ',') : '-');
-const int = (v) => (Number.isFinite(v) ? v.toLocaleString('id-ID') : '-');
-const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const pill = (tone, text, ic) => `<span class="pill pill--${tone}">${ic ? icon(ic) : ''}${esc(text)}</span>`;
+/**
+ * Chart widths are chosen from the viewport, because an SVG scaled down to a
+ * phone scales its labels with it. A narrow rail is drawn narrow rather than
+ * drawn wide and squeezed.
+ */
+const narrow = () => window.innerWidth < 760;
+const railW = () => (narrow() ? 430 : 820);
+const heroRailW = () => (narrow() ? 460 : window.innerWidth < 1100 ? 720 : 1120);
+const scaleW = () => (narrow() ? 380 : 520);
+/** Cap any chart width to what a phone can render legibly. */
+const cw = (w) => (narrow() ? Math.min(w, 380) : w);
+
+const n2 = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
+const int = (v) => (Number.isFinite(v) ? v.toLocaleString('en') : '—');
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/**
+ * A tag states whether something holds. Filled square means it holds, open
+ * square means it does not; the accent is reserved for the compound being read.
+ * Colour never carries the state on its own, so this survives greyscale,
+ * colour blindness and a dim projector.
+ */
+const TAG_STATE = { good: 'on', warn: 'off', bad: 'off', accent: 'accent' };
+const tag = (tone, text, ic) => {
+  const state = TAG_STATE[tone] ?? 'off';
+  return `<span class="tag tag--${state}">${ic ? icon(ic) : ''}${esc(text)}</span>`;
+};
 const today = () => new Date().toISOString().slice(0, 10);
 
 function parseCsv(text) {
@@ -75,291 +110,545 @@ function download(name, content, type = 'text/csv;charset=utf-8') {
   setTimeout(() => URL.revokeObjectURL(a.href), 1500);
 }
 
-/* ==================================================================== boot */
+/* ═══════════════════════════════════ sortable table (used everywhere) ═ */
+
+/**
+ * Every table in the app is one of these, so sorting behaves identically
+ * throughout. Headers are real buttons, carry aria-sort, and are reachable
+ * from the keyboard.
+ */
+class SortableTable {
+  constructor(host, { columns, rows, sort, caption, rowAttrs, empty = 'Nothing to show.' }) {
+    this.host = typeof host === 'string' ? $(host) : host;
+    this.columns = columns;
+    this.rows = rows;
+    this.sort = sort || { key: columns[0].key, dir: 1 };
+    this.caption = caption;
+    this.rowAttrs = rowAttrs;
+    this.empty = empty;
+    this.render();
+  }
+
+  setRows(rows) { this.rows = rows; this.render(); }
+
+  sorted() {
+    const col = this.columns.find((c) => c.key === this.sort.key) || this.columns[0];
+    const dir = this.sort.dir;
+    return [...this.rows].sort((a, b) => {
+      const va = col.get(a); const vb = col.get(b);
+      const aNull = va === null || va === undefined || va === '';
+      const bNull = vb === null || vb === undefined || vb === '';
+      if (aNull !== bNull) return aNull ? 1 : -1;          // blanks always last
+      if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir;
+      return String(va).localeCompare(String(vb), 'en', { numeric: true }) * dir;
+    });
+  }
+
+  render() {
+    const { columns } = this;
+    const rows = this.sorted();
+    const arrow = (c) => {
+      if (this.sort.key !== c.key) return '<span class="sort" aria-hidden="true">↕</span>';
+      return `<span class="sort" aria-hidden="true">${this.sort.dir > 0 ? '↑' : '↓'}</span>`;
+    };
+    const aria = (c) => (this.sort.key === c.key ? ` aria-sort="${this.sort.dir > 0 ? 'ascending' : 'descending'}"` : '');
+
+    // `drop: 2 | 3` marks a column the phone layout hides, so the columns that
+    // remain fit whole rather than being sliced mid-digit by the scroller
+    const pcls = (c) => (c.drop ? ` p${c.drop}` : '');
+    const hidden = columns.filter((c) => c.drop).length;
+
+    this.host.innerHTML = `
+      ${this.caption ? `<p class="tbl-scroll-note" hidden>More columns to the right.</p>` : ''}
+      <div class="tbl-outer"><div class="tbl-wrap">
+        <table class="priority stacked">
+          ${this.caption ? `<caption>${esc(this.caption)}</caption>` : ''}
+          <thead><tr>${columns.map((c) => `
+            <th class="sortable${c.num ? ' num' : ''}${pcls(c)}"${aria(c)} data-k="${esc(c.key)}" scope="col">
+              <button type="button" class="sort-btn" aria-label="Sort by ${esc(c.label)}">${esc(c.label)}${arrow(c)}</button>
+            </th>`).join('')}</tr></thead>
+          <tbody>${rows.length ? rows.map((r) => {
+            const attrs = this.rowAttrs ? this.rowAttrs(r) : '';
+            return `<tr ${attrs}>${columns.map((c, ci) => `<td class="${c.num ? 'num' : ''}${pcls(c)}${ci === 0 ? ' lead-cell' : ''}" data-l="${esc(c.label)}">${c.cell ? c.cell(r) : esc(c.get(r) ?? '—')}</td>`).join('')}</tr>`;
+          }).join('') : `<tr><td class="tbl-empty" colspan="${columns.length}">${esc(this.empty)}</td></tr>`}</tbody>
+        </table>
+      </div></div>`;
+
+    // the fade only shows while there is actually table past the right edge
+    const outer = this.host.querySelector('.tbl-outer');
+    const scroller = this.host.querySelector('.tbl-wrap');
+    if (outer && scroller) {
+      const note = this.host.querySelector('.tbl-scroll-note');
+      const mark = () => {
+        const more = scroller.scrollWidth - scroller.clientWidth > 4;
+        outer.dataset.overflow = String(more);
+        if (note) note.hidden = !more;   // say it only when it is true
+      };
+      mark();
+      scroller.addEventListener('scroll', mark, { passive: true });
+      window.addEventListener('resize', mark, { passive: true });
+    }
+
+    $$('th.sortable', this.host).forEach((th) => {
+      th.addEventListener('click', () => {
+        const k = th.dataset.k;
+        const col = columns.find((c) => c.key === k);
+        this.sort = this.sort.key === k
+          ? { key: k, dir: -this.sort.dir }
+          : { key: k, dir: col?.num ? -1 : 1 };       // numbers start high, text starts A–Z
+        this.render();
+      });
+    });
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════ boot ═ */
 
 async function boot() {
-  const msg = $('#boot-msg');
+  const msg = $('#boot-msg'); const bar = $('#boot-bar');
+  const stage = (text, pct) => { if (msg) { msg.textContent = text; bar.style.width = `${pct}%`; } };
   try {
-    msg.textContent = 'Menyiapkan mesin kimia RDKit…';
-    await chem.initChem();
-    msg.textContent = 'Memuat model prediksi & menyambung ke Project-SGLT2…';
-    const [model, mol3d, plants, ibfiData, metrics, testPreds, screening, backend] = await Promise.all([
-      Sglt2Model.load('data/model.json'),
-      fetch('data/molecules3d.json').then((r) => r.json()),
-      PlantIndex.load('data/plants_id.json').catch(() => null),
-      fetch('data/ibfi_index.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    /*
+     * Two phases on purpose. Everything the first screen needs is small, so it
+     * is fetched and painted first. RDKit (7 MB of WebAssembly) and the model
+     * (3 MB of support vectors) load afterwards, in the background, because
+     * nothing on the overview depends on them.
+     */
+    stage('loading data', 40);
+    const [metrics, names, mol3d, plants] = await Promise.all([
       fetch('data/metrics.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
-      fetch('data/test_predictions.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
-      fetch('data/screening_top.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
-      initBackend(),
+      fetch('data/compound_names.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch('data/molecules3d.json').then((r) => r.json()).catch(() => ({ molecules: {}, by_inchikey: {}, cpk: {} })),
+      PlantIndex.load('data/plants_id.json').catch(() => null),
     ]);
-    S.model = model; S.mol3d = mol3d; S.plants = plants;
-    if (S.plants && ibfiData) S.plants.attachIbfi(ibfiData);
-    S.metrics = metrics; S.testPreds = testPreds; S.screening = screening;
-    S.backend = backend;
+    S.metrics = metrics; S.names = names?.compounds || {}; S.mol3d = mol3d; S.plants = plants;
+    S.anchors = ANCHOR_IDS
+      .map(([id, note]) => {
+        const c = S.names[id];
+        return c && Number.isFinite(c.pIC50) ? { id, label: c.name, pic50: c.pIC50, note, smiles: c.smiles } : null;
+      })
+      .filter(Boolean);
+
+    const setText = (sel, v) => { const el = $(sel); if (el && v) el.textContent = v; };
+    setText('#s-n', int(S.metrics?.dataset?.n_compounds));
+    setText('#s-n2', int(S.metrics?.dataset?.n_compounds));
+    setText('#s-r2', n2(S.metrics?.test_web?.R2));
+    setText('#s-rmse', n2(S.metrics?.test_web?.RMSE));
 
     C.attachTooltips(document.body);
-    initTheme(); renderTabs(); wire();
-    renderBeranda(); renderAnalisis(); renderJelajah(); renderModel();
-
-    if (S.backend.available) {
-      const nComp = S.backend.health?.comparison_models?.length || 0;
-      const nIbfi = S.backend.health?.ibfi_compounds || S.plants?.ibfiSize || 0;
-      $('#foot-meta').innerHTML = `Mesin aktif: <b>Project-SGLT2 Python API</b> (Multi-FP count + chirality · ${1 + nComp} model) · `
-        + `${int(nIbfi)} indeks IBFI · RDKit ${esc(chem.rdkitVersion())}`;
-    } else {
-      $('#foot-meta').innerHTML = `Model aktif: <b>${esc(S.model.label)}</b> · RDKit ${esc(chem.rdkitVersion())} di peramban · `
-        + `${int(chem.N_FEATURES)} ciri molekul · ${S.plants?.ibfiSize ? `${int(S.plants.ibfiSize)} indeks IBFI · ` : ''}diperbarui ${esc(S.model.spec.generated || today())}`;
-    }
-    $('#boot').remove();
+    initTheme(); renderNav(); wire();
+    renderOverview(); renderAnalyse(); renderScreening(); renderModel();
+    $('#foot-rdkit').textContent = 'RDKit WebAssembly';
+    $('#foot-model').textContent = `${int(S.metrics?.dataset?.n_compounds ?? 1284)} training compounds · ${int(chem.N_FEATURES)} descriptors`;
+    $('#foot-built').textContent = `model built ${S.metrics?.generated ?? today()}`;
+    stage('ready', 100);
+    $('#boot')?.remove();
     route();
+
+    loadEngine();
   } catch (e) {
-    msg.innerHTML = `<span style="color:var(--critical)">Gagal memuat: ${esc(e.message)}</span>`;
+    if (msg) msg.innerHTML = `<span style="color:var(--accent)">could not start: ${esc(e.message)}</span>`;
     console.error(e);
   }
 }
 
-/* ------------------------------------------------------------ tema & tab */
+/** Phase two: the chemistry engine and the trained model. */
+async function loadEngine() {
+  setEngineState('loading');
+  try {
+    await chem.initChem();
+    const [model, testPreds, screening] = await Promise.all([
+      Sglt2Model.load('data/model.json'),
+      fetch('data/test_predictions.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch('data/screening_top.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]);
+    model.setNames(S.names);
+    S.model = model; S.testPreds = testPreds;
+    if (screening) { S.screening = screening; renderScreening(); }
+    renderModel();
+    $('#foot-rdkit').textContent = `RDKit ${chem.rdkitVersion()} (WebAssembly)`;
+    setEngineState('ready');
+    if (S.pending) { const p = S.pending; S.pending = null; p(); }
+  } catch (e) {
+    setEngineState('failed');
+    console.error(e);
+  }
+}
+
+function setEngineState(state) {
+  S.engine = state;
+  const btns = [$('#run'), $('#runb'), $('#sample')].filter(Boolean);
+  btns.forEach((b) => { b.disabled = state !== 'ready'; });
+  const note = $('#engine-note');
+  if (!note) return;
+  note.textContent = state === 'ready' ? ''
+    : state === 'failed' ? 'The chemistry engine failed to load. Reload the page to try again.'
+      : 'Preparing the chemistry engine, a few seconds on first visit.';
+  note.hidden = state === 'ready';
+  // the idle panel draws the calibration scale, which only exists once the model is in memory
+  if (state === 'ready' && !S.current && !S.batch.length && $('#out')) {
+    $('#out').innerHTML = emptyState(S.mode === 'batch' ? 'batch' : 'single');
+  }
+}
+
+/* ────────────────────────────────────────────────────── theme & routing */
 
 function initTheme() {
   let t = 'light';
-  try { t = localStorage.getItem('biomolex-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch (_) { /* noop */ }
+  try { t = localStorage.getItem('biomolex-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch (_) { /* no storage */ }
+  applyTheme(t);
+}
+
+function applyTheme(t) {
   document.documentElement.dataset.theme = t;
-  $('#theme').innerHTML = icon(t === 'dark' ? 'sun' : 'moon');
+  const btn = $('#theme');
+  btn.innerHTML = icon(t === 'dark' ? 'sun' : 'moon');
+  btn.setAttribute('aria-label', t === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
 }
 
-function renderTabs() {
-  $('#tabs').innerHTML = TABS.map((t) =>
-    `<button class="tab" role="tab" data-view="${t.id}" aria-selected="${t.id === 'beranda'}">${icon(t.ic)}<span>${t.label}</span></button>`).join('');
+function renderNav() {
+  $('#nav').innerHTML = VIEWS.map((v) =>
+    `<button role="tab" data-v="${v.id}" class="${v.short ? 'has-short' : ''}" aria-selected="${v.id === 'overview'}">`
+    + `<span class="nav__full">${v.label}</span>`
+    + (v.short ? `<span class="nav__short">${v.short}</span>` : '')
+    + '</button>').join('');
 }
 
-function go(view, opts = {}) {
-  const v = TABS.some((t) => t.id === view) ? view : 'beranda';
+function go(view) {
+  const v = VIEWS.some((x) => x.id === view) ? view : 'overview';
   $$('.view').forEach((el) => el.classList.toggle('on', el.id === `v-${v}`));
-  $$('.tab').forEach((el) => el.setAttribute('aria-selected', String(el.dataset.view === v)));
+  $$('#nav button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.v === v)));
   if (location.hash.slice(1) !== v) history.replaceState(null, '', `#${v}`);
-  if (!opts.keepScroll) window.scrollTo({ top: 0, behavior: 'smooth' });
+  document.title = VIEW_TITLE[v] || VIEW_TITLE.overview;
+  window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
 }
 
 function route() {
   const p = new URLSearchParams(location.search);
   const theme = p.get('theme');
-  if (theme === 'light' || theme === 'dark') {
-    document.documentElement.dataset.theme = theme;
-    $('#theme').innerHTML = icon(theme === 'dark' ? 'sun' : 'moon');
-  }
-  const view = p.get('view') || location.hash.slice(1) || 'beranda';
-  go(view);
-  if (p.get('demo') === 'batch') { setMode('batch'); loadBatchTemplate(); }
+  if (theme === 'light' || theme === 'dark') applyTheme(theme);
+  go(p.get('view') || location.hash.slice(1) || 'overview');
+  if (p.get('demo') === 'batch') { setMode('batch'); loadSample(); }
   const smi = p.get('smiles');
-  if (smi) { $('#smiles').value = smi; go('analisis'); runSingle(); }
+  if (smi) { $('#smiles').value = smi; go('analyse'); runSingle(); }
 }
 
 function wire() {
-  $('#tabs').addEventListener('click', (e) => {
-    const b = e.target.closest('.tab');
-    if (b) go(b.dataset.view);
+  $('#nav').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-v]');
+    if (b) go(b.dataset.v);
   });
   $('#theme').addEventListener('click', () => {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
-    $('#theme').innerHTML = icon(next === 'dark' ? 'sun' : 'moon');
-    try { localStorage.setItem('biomolex-theme', next); } catch (_) { /* noop */ }
+    applyTheme(next);
+    try { localStorage.setItem('biomolex-theme', next); } catch (_) { /* no storage */ }
     if (S.current) renderResult();
     S.cardViewers.forEach((v) => v.redraw());
   });
-  addEventListener('hashchange', () => go(location.hash.slice(1) || 'beranda'));
+  addEventListener('hashchange', () => go(location.hash.slice(1) || 'overview'));
   document.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-go]');
-    if (t) { go(t.dataset.go); if (t.dataset.mode) setMode(t.dataset.mode); }
-    const a = e.target.closest('[data-analyse]');
-    if (a) { $('#smiles').value = a.dataset.analyse; setMode('single'); go('analisis'); runSingle(); }
+    const g = e.target.closest('[data-go]');
+    if (g) { go(g.dataset.go); if (g.dataset.mode) setMode(g.dataset.mode); }
+    const a = e.target.closest('[data-smiles]');
+    if (a) { $('#smiles').value = a.dataset.smiles; setMode('single'); go('analyse'); runSingle(); }
   });
 }
 
-/* =============================================================== BERANDA */
+/* ═══════════════════════════════════════════════════════════ OVERVIEW ═ */
 
-function renderBeranda() {
+function renderOverview() {
   const m = S.metrics;
-  const featured = ['phlorizin', 'dapagliflozin', 'mangiferin', 'vitexin', 'kuersetin', 'glukosa']
-    .map((k) => S.mol3d.molecules[k]).filter(Boolean);
+  const anchors = S.anchors;
+  const named = Object.entries(S.names)
+    .filter(([, v]) => Number.isFinite(v.pIC50))
+    .map(([id, v]) => ({ id, ...v }));
 
-  $('#v-beranda').innerHTML = `
-    <div class="hero" style="margin-top:20px">
-      <div style="position:relative;z-index:1">
-        <span class="hero__eyebrow">${icon('sparkle')} Media belajar &amp; penyaringan senyawa</span>
-        <h1>Tebak kekuatan obat<br>hanya dari bentuk molekulnya</h1>
-        <p>Tempel satu kode struktur (SMILES), dan BioMoleX memperkirakan seberapa kuat senyawa itu
-           menghambat protein <b>SGLT2</b> — protein penyerap gula di ginjal yang jadi sasaran obat diabetes.</p>
-        <div class="btn-row">
-          <button class="btn btn--light" data-go="analisis">${icon('scan')} Mulai analisis</button>
-          <button class="btn btn--light" style="background:rgba(255,255,255,.18);color:#fff" data-go="model">${icon('chart')} Lihat akurasi model</button>
+  // the hero is already in the HTML so it paints immediately; the rail and the
+  // sections below the fold are filled in here
+  paintHeroRail(anchors);
+  S.heroAnchors = anchors;
+
+  $('#overview-rest').innerHTML = `
+      <section class="sec">
+        <p class="eyebrow">The target</p>
+        <div class="split" style="align-items:end;margin-bottom:26px">
+          <h2>A transporter worth blocking</h2>
+          <p class="note" style="margin:0">SGLT2 sits in the wall of the kidney tubule and pulls filtered
+            glucose back into the blood. Block it and the glucose leaves in urine instead. Every approved
+            drug in this class works that way.</p>
         </div>
-        <div class="hero__stats">
-          <div class="hero__stat"><b>${int(m?.dataset?.n_compounds ?? S.model.nReference)}</b><span>senyawa dipelajari</span></div>
-          <div class="hero__stat"><b>${nf(m?.test_web?.R2 ?? 0.73)}</b><span>R² pada data uji</span></div>
-          <div class="hero__stat"><b>${int(chem.N_FEATURES)}</b><span>ciri tiap molekul</span></div>
-          <div class="hero__stat"><b>${S.backend.available ? '5 model' : '0'}</b><span>${S.backend.available ? 'aktif via Project-SGLT2' : 'server dibutuhkan'}</span></div>
+        <div class="fig-frame"><div class="fig-slot" id="fig-host"></div>
+          <p class="fig-cap" id="fig-cap"></p></div>
+        <div class="cols-2" style="margin-top:34px;align-items:start">
+          <div>
+            <h3 style="font-size:17px;margin-bottom:10px">From apple bark to the pharmacy</h3>
+            <p class="note">The class began with <strong>phlorizin</strong>, isolated from apple root bark in
+              1835. It blocks SGLT2, but an enzyme in the gut cleaves its oxygen to sugar link before it can
+              work. Chemists spent decades replacing that link with a carbon one, which cannot be cleaved.
+              That single change produced dapagliflozin and every gliflozin after it.</p>
+          </div>
+          <div>
+            <h3 style="font-size:17px;margin-bottom:10px">Why these two are the reference marks</h3>
+            <p class="note">Both are in the training data with measured values, and between them they span
+              the range that matters: a natural product at the threshold of useful, and an approved drug.
+              Every prediction in BioMoleX is placed against them.</p>
+            <dl class="deflist" style="margin-top:14px">
+              ${anchors.map((a) => `
+                <div>
+                  <dt>${esc(a.label)}</dt>
+                  <dd><span class="u">${esc(a.note)}</span><span class="v">${formatIC50(10 ** (9 - a.pic50))}</span></dd>
+                </div>`).join('')}
+            </dl>
+          </div>
         </div>
-      </div>
-      <div class="hero__art"><img src="assets/img/hero-molecule.svg" alt="Ilustrasi jaringan molekul dan untai DNA" width="520" height="420"></div>
-    </div>
+      </section>
 
-    <div class="section-head">
-      <h2>Apa yang sebenarnya kita cari?</h2>
-      <p>SGLT2 adalah "pintu" di ginjal yang menarik gula kembali ke darah. Kalau pintu itu ditutup,
-         kelebihan gula ikut keluar bersama urine. Itulah cara kerja obat diabetes modern — dan semuanya
-         berawal dari satu senyawa alami bernama <b>phlorizin</b> dari kulit akar apel.</p>
-    </div>
-    <div class="diagram"><img src="assets/img/mechanism-sglt2.svg" alt="Diagram cara kerja penghambat SGLT2 di ginjal" width="880" height="460" loading="lazy"></div>
+      <section class="sec">
+        <p class="eyebrow">How BioMoleX works</p>
+        <div class="steps">
+          <div class="step">
+            <div class="step__n">01</div>
+            <div>
+              <h3 class="step__t">Structure becomes numbers</h3>
+              <p class="step__d">RDKit reads the SMILES string and records which substructures are present.
+                Four fingerprints answer different questions about the same molecule: what sits next to what,
+                how far apart two atoms are through bonds, how the chain twists, and which named functional
+                groups are there.</p>
+            </div>
+            <div class="step__s">${int(chem.N_FEATURES)}<br>binary descriptors</div>
+          </div>
+          <div class="step">
+            <div class="step__n">02</div>
+            <div>
+              <h3 class="step__t">Compared against measured chemistry</h3>
+              <p class="step__d">The model does not reason about biology. It measures how much structural
+                overlap the compound has with each compound whose affinity was actually measured, and weighs
+                their values accordingly. Chemistry it has never met gets no vote.</p>
+            </div>
+            <div class="step__s">${int(S.metrics?.support_vectors ?? 1014)}<br>support vectors</div>
+          </div>
+          <div class="step">
+            <div class="step__n">03</div>
+            <div>
+              <h3 class="step__t">The answer arrives with its limits</h3>
+              <p class="step__d">Similarity to the nearest training compound decides which error band the
+                prediction sits in, and that band sets the interval. Compounds close to what the model has
+                seen are predicted roughly twice as accurately as compounds at the edge of it.</p>
+            </div>
+            <div class="step__s">0.37 vs 0.64<br>MAE by band</div>
+          </div>
+        </div>
+      </section>
 
-    <div class="section-head"><h2>Tiga hal yang bisa kamu lakukan</h2></div>
-    <div class="stack">
-      <button class="action" data-go="analisis" data-mode="single">
-        <span class="action__ic">${icon('scan')}</span>
-        <span class="action__body">
-          <span class="action__title">Periksa satu senyawa</span>
-          <span class="action__desc">Tempel SMILES, lihat prediksi IC₅₀, struktur 3D yang bisa diputar, profil keamanan, dan tumbuhan asalnya.</span>
-        </span>
-        <span class="action__go">${icon('right')}</span>
-      </button>
-      <button class="action" data-go="analisis" data-mode="batch">
-        <span class="action__ic">${icon('layers')}</span>
-        <span class="action__body">
-          <span class="action__title">Periksa banyak senyawa sekaligus</span>
-          <span class="action__desc">Unggah satu berkas CSV, dapatkan tabel hasil lengkap yang bisa langsung diunduh.</span>
-        </span>
-        <span class="action__go">${icon('right')}</span>
-      </button>
-      <button class="action" data-go="jelajah">
-        <span class="action__ic">${icon('leaf')}</span>
-        <span class="action__body">
-          <span class="action__title">Jelajahi senyawa bahan alam</span>
-          <span class="action__desc">Lihat kandidat terbaik hasil penyaringan database senyawa alam, lengkap dengan organisme sumbernya.</span>
-        </span>
-        <span class="action__go">${icon('right')}</span>
-      </button>
-    </div>
-
-    <div class="section-head">
-      <h2>Coba langsung dengan senyawa terkenal</h2>
-      <p>Klik salah satu molekul untuk melihat hasil analisis lengkapnya. Molekul di bawah ini ditampilkan
-         dalam bentuk 3D sungguhan hasil perhitungan RDKit, bukan gambar biasa — seret untuk memutarnya.</p>
-    </div>
-    <div class="grid-3" id="featured">
-      ${featured.map((f) => `
-        <button class="mol-card" data-analyse="${esc(f.smiles)}">
-          <span class="mol-card__art"><canvas data-mol="${esc(f.key)}"></canvas></span>
-          <span class="mol-card__t">${esc(f.name)}</span>
-          <span class="mol-card__d">${esc(f.note)}</span>
-        </button>`).join('')}
-    </div>
-
-    <div class="section-head"><h2>Bagaimana BioMoleX bekerja</h2></div>
-    <div class="grid-3">
-      ${[['scan', '1. Baca struktur', 'SMILES diubah menjadi 6.311 ciri angka yang menggambarkan potongan-potongan struktur molekul.'],
-        ['target', '2. Bandingkan', 'Model membandingkan ciri itu dengan 1.284 senyawa yang sudah diuji di laboratorium dan tercatat di ChEMBL.'],
-        ['shield', '3. Beri hasil + kejujuran', 'Keluar prediksi IC₅₀ beserta label seberapa pantas hasil itu dipercaya, profil ADMET, dan asal tumbuhannya.']]
-        .map(([ic, t, d]) => `
-        <div class="card">
-          <div class="card__head"><span class="card__ic">${icon(ic)}</span><div><div class="card__title">${t}</div></div></div>
-          <p class="muted" style="margin:0">${d}</p>
-        </div>`).join('')}
+      <section class="sec">
+        <p class="eyebrow">Named compounds in the training set</p>
+        <div class="split" style="align-items:end;margin-bottom:22px">
+          <h2>The chemistry the model learned from</h2>
+          <p class="note" style="margin:0">${named.length} of the ${int(m?.dataset?.n_compounds ?? 1284)}
+            training compounds carry a published name; the rest are research compounds known only by
+            identifier. Sort any column. Select a row to analyse it.</p>
+        </div>
+        <div class="card" id="named-table"></div>
+      </section>
     </div>`;
 
-  // hidupkan penampil 3D pada kartu senyawa pilihan
-  S.cardViewers.forEach((v) => v.destroy());
-  S.cardViewers = $$('#featured canvas[data-mol]').map((cv, i) => {
-    const v = createViewer(cv, { spin: true, speed: 0.0032 + i * 0.0004, wheel: false, zoom: 1.06 });
-    v.setMolecule(S.mol3d.molecules[cv.dataset.mol]);
-    return v;
+  // the figure is inlined rather than used as <img> so it inherits the theme
+  fetch('assets/img/sglt2-transport.svg').then((r) => r.text()).then((svgText) => {
+    const host = $('#fig-host');
+    S.figSvg = svgText;
+    if (!host) return;
+    host.innerHTML = stackFigure(svgText, narrow());
+    $('#fig-cap').textContent = 'The inhibitor works by mimicry: a sugar ring that fits the glucose site, '
+      + 'carrying an aromatic tail that holds it there. That is why every drug in this class still looks part glucose.';
+  }).catch(() => { $('#fig-host').innerHTML = '<p class="fine">Figure unavailable.</p>'; });
+
+  new SortableTable('#named-table', {
+    columns: [
+      { key: 'name', label: 'Compound', get: (r) => r.name, cell: (r) => `<strong>${esc(r.name)}</strong>` },
+      { key: 'status', label: 'Stage', get: (r) => r.status || '',
+        cell: (r) => (r.status ? tag(r.status === 'Approved drug' ? 'good' : '', r.status) : '<span class="fine">research compound</span>') },
+      { key: 'pIC50', label: 'pIC₅₀', num: true, get: (r) => r.pIC50, cell: (r) => n2(r.pIC50) },
+      { key: 'IC50_nM', label: 'IC₅₀', num: true, drop: 2, get: (r) => r.IC50_nM, cell: (r) => formatIC50(r.IC50_nM) },
+      { key: 'id', label: 'ChEMBL ID', drop: 3, get: (r) => r.id, cell: (r) => `<span class="mono">${esc(r.id)}</span>` },
+    ],
+    rows: named,
+    sort: { key: 'pIC50', dir: -1 },
+    rowAttrs: (r) => `class="clickable" data-smiles="${esc(r.smiles || '')}" title="Analyse ${esc(r.name)}"`,
+  });
+
+  startRailScan();
+  renderFeaturedViewers();
+}
+
+/**
+ * The hero rail keeps a slow scan line moving so the instrument reads as live,
+ * and follows the pointer with a crosshair that converts position to a real
+ * IC50. It never asserts a prediction; it only shows what the axis means.
+ */
+/**
+ * The figure is drawn as two panels side by side. On a phone that box is about
+ * 340px wide, which puts its leader labels at roughly 6px, so the panels are
+ * restacked vertically rather than scaled down. One source file, two layouts.
+ */
+function stackFigure(svgText, stack) {
+  if (!stack) return svgText;
+  return svgText
+    .replace('viewBox="0 0 820 452"', 'viewBox="0 0 400 928"')
+    .replace('<g transform="translate(448 0)">', '<g transform="translate(0 476)">')
+    .replace(
+      '<line x1="410" y1="8" x2="410" y2="426" stroke="var(--fig-line)" stroke-width="1" stroke-dasharray="2 6"/>',
+      '<line x1="4" y1="452" x2="396" y2="452" stroke="var(--fig-line)" stroke-width="1" stroke-dasharray="2 6"/>');
+}
+
+function paintHeroRail(anchors) {
+  const slot = $('#hero-rail .rail__slot');
+  if (!slot) return;
+  const w = heroRailW();
+  slot.innerHTML = C.rail({
+    refs: anchors, width: w, height: 168,
+    // the second clause does not fit a phone-width rail without running off it
+    caption: narrow() ? '' : 'reference marks are measured values, not predictions',
   });
 }
 
-/* ============================================================== ANALISIS */
+let railBreak = heroRailW();
+window.addEventListener('resize', () => {
+  if (heroRailW() === railBreak) return;   // only when it crosses a breakpoint
+  railBreak = heroRailW();
+  if (S.heroAnchors) { paintHeroRail(S.heroAnchors); startRailScan(); }
+  const fh = $("#fig-host"); if (fh && S.figSvg) fh.innerHTML = stackFigure(S.figSvg, narrow());
+}, { passive: true });
+
+function startRailScan() {
+  if (S.stopScan) { S.stopScan(); S.stopScan = null; }
+  const host = $('#hero-rail');
+  const svg = host?.querySelector('svg');
+  if (!svg) return;
+
+  const W = 1120; const padL = 10; const w = W - 20; const axis = 96;
+  const ns = 'http://www.w3.org/2000/svg';
+  const mk = (t, attrs) => {
+    const el = document.createElementNS(ns, t);
+    Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
+    return el;
+  };
+  const scan = mk('line', { x1: padL, y1: axis - 22, x2: padL, y2: axis + 14, stroke: 'var(--ink)', 'stroke-width': 1.5, opacity: 0.45 });
+  const head = mk('path', { d: `M${padL - 5} ${axis - 22} L${padL + 5} ${axis - 22} L${padL} ${axis - 13} Z`, fill: 'none', stroke: 'var(--ink)', 'stroke-width': 1.3, opacity: 0.45 });
+  const read = mk('text', { x: padL, y: axis - 30, class: 'c-val', 'text-anchor': 'middle', fill: 'var(--ink)', 'font-size': 12, opacity: 0 });
+  svg.append(scan, head, read);
+
+  let t = 0; let hoverX = null;
+  const place = (v) => {
+    const x = padL + ((Math.max(4, Math.min(10, v)) - 4) / 6) * w;
+    scan.setAttribute('x1', x); scan.setAttribute('x2', x);
+    head.setAttribute('transform', `translate(${x - padL}, 0)`);
+    read.setAttribute('x', x);
+    read.textContent = `${v.toFixed(2)} · ${formatIC50(10 ** (9 - v))}`;
+  };
+
+  const onMove = (e) => {
+    const r = svg.getBoundingClientRect();
+    const frac = (e.clientX - r.left) / r.width;
+    hoverX = 4 + Math.max(0, Math.min(1, (frac * W - padL) / w)) * 6;
+    read.setAttribute('opacity', 1);
+    scan.setAttribute('opacity', 1); head.setAttribute('opacity', 1);
+    place(hoverX);
+  };
+  const onLeave = () => {
+    hoverX = null; read.setAttribute('opacity', 0);
+    scan.setAttribute('opacity', 0.7); head.setAttribute('opacity', 0.7);
+  };
+  svg.addEventListener('pointermove', onMove);
+  svg.addEventListener('pointerleave', onLeave);
+
+  const stop = onFrame((dt) => {
+    if (hoverX !== null) return;
+    t += dt * 0.34;
+    place(7 + Math.sin(t) * 2.7);          // drifts across the whole useful range
+  });
+  place(7);
+  S.stopScan = () => { stop(); svg.removeEventListener('pointermove', onMove); svg.removeEventListener('pointerleave', onLeave); };
+}
+
+function renderFeaturedViewers() {
+  S.cardViewers.forEach((v) => v.destroy());
+  S.cardViewers = [];
+}
+
+/* ════════════════════════════════════════════════════════════ ANALYSE ═ */
 
 const EXAMPLES = [
   ['Phlorizin', 'OC[C@H]1O[C@@H](Oc2cc(O)cc(O)c2C(=O)CCc2ccc(O)cc2)[C@H](O)[C@@H](O)[C@@H]1O'],
   ['Dapagliflozin', 'CCOc1ccc(Cc2cc([C@@H]3O[C@H](CO)[C@@H](O)[C@H](O)[C@H]3O)ccc2Cl)cc1'],
   ['Mangiferin', 'OC[C@H]1O[C@H](c2c(O)cc(O)c3c2oc2cc(O)c(O)cc2c3=O)[C@H](O)[C@@H](O)[C@@H]1O'],
   ['Vitexin', 'OC[C@H]1O[C@H](c2c(O)cc(O)c3c2oc(-c2ccc(O)cc2)cc3=O)[C@H](O)[C@@H](O)[C@@H]1O'],
-  ['Kuersetin', 'O=c1c(O)c(-c2ccc(O)c(O)c2)oc2cc(O)cc(O)c12'],
-  ['Kurkumin', 'COc1cc(/C=C/C(=O)CC(=O)/C=C/c2ccc(O)c(OC)c2)ccc1O'],
-  ['Kafeina', 'Cn1cnc2c1c(=O)n(C)c(=O)n2C'],
-  ['SMILES keliru', 'C1CCCC'],
+  ['Quercetin', 'O=c1c(O)c(-c2ccc(O)c(O)c2)oc2cc(O)cc(O)c12'],
+  ['Aspirin', 'CC(=O)Oc1ccccc1C(=O)O'],
+  ['Caffeine', 'Cn1cnc2c1c(=O)n(C)c(=O)n2C'],
+  ['Malformed input', 'C1CCCC'],
 ];
 
-const BATCH_SAMPLE = [...EXAMPLES.slice(0, 7),
+const SAMPLE = [...EXAMPLES.slice(0, 7),
   ['Naringenin', 'O=C1CC(c2ccc(O)cc2)Oc2cc(O)cc(O)c21'],
   ['Apigenin', 'O=c1cc(-c2ccc(O)cc2)oc2cc(O)cc(O)c12'],
-  ['Berberin', 'COc1ccc2cc3[n+](cc2c1OC)CCc1cc2c(cc13)OCO2'],
-  ['Asam klorogenat', 'O=C(/C=C/c1ccc(O)c(O)c1)O[C@@H]1C[C@](O)(C(=O)O)C[C@@H](O)[C@H]1O'],
+  ['Berberine', 'COc1ccc2cc3[n+](cc2c1OC)CCc1cc2c(cc13)OCO2'],
+  ['Chlorogenic acid', 'O=C(/C=C/c1ccc(O)c(O)c1)O[C@@H]1C[C@](O)(C(=O)O)C[C@@H](O)[C@H]1O'],
   ['Empagliflozin', 'OC[C@H]1O[C@@H](c2ccc(Cl)c(Cc3ccc(O[C@H]4CCOC4)cc3)c2)[C@H](O)[C@@H](O)[C@@H]1O']];
 
-function renderAnalisis() {
-  $('#v-analisis').innerHTML = `
-    <div class="section-head" style="margin-top:22px">
-      <h2>Analisis senyawa</h2>
-      <p>${S.backend.available
-        ? 'Terhubung ke backend Python <b>Project-SGLT2</b> (Multi-FP count + chirality · 5 model + konformer 3D + IBFI), dengan pemeriksaan struktur lokal RDKit WASM.'
-        : 'Semua perhitungan berjalan di peramban kamu. Tidak ada data yang dikirim ke mana pun.'}</p>
-    </div>
+function renderAnalyse() {
+  $('#v-analyse').innerHTML = `
+    <div class="wrap">
+      <section class="sec sec--tight">
+        <p class="eyebrow">Analyse</p>
+        <div class="aside">
+          <div class="card">
+            <div class="seg" style="margin-bottom:18px;width:100%">
+              <button data-mode="single" aria-pressed="true" style="flex:1">One compound</button>
+              <button data-mode="batch" aria-pressed="false" style="flex:1">Batch</button>
+            </div>
 
-    <div class="grid-side">
-      <div class="card card--brand" style="position:sticky;top:78px">
-        <div class="seg" style="margin-bottom:16px">
-          <button data-mode="single" aria-pressed="true">Satu senyawa</button>
-          <button data-mode="batch" aria-pressed="false">Banyak senyawa</button>
-        </div>
+            <div id="pane-single">
+              <div class="field">
+                <label class="lbl" for="smiles">SMILES</label>
+                <textarea id="smiles" rows="4" spellcheck="false" placeholder="O=c1c(O)c(-c2ccc(O)c(O)c2)oc2cc(O)cc(O)c12"></textarea>
+              </div>
+              <div class="btn-row" style="margin-top:14px">
+                <button class="btn" id="run">Run prediction</button>
+                <button class="btn btn--ghost btn--sm" id="clear">Clear</button>
+              </div>
+              <p class="fine" id="engine-note" style="margin-top:10px" role="status"></p>
+              <p class="lbl" style="margin:20px 0 8px">Examples</p>
+              <div class="chips" id="chips">
+                ${EXAMPLES.map(([n], i) => `<button class="chip" data-ex="${i}">${esc(n)}</button>`).join('')}
+              </div>
+              <p class="fine" style="margin-top:16px">SMILES is a one-line text form of a chemical structure.
+                <span class="mono">CCO</span> is ethanol. Copy one from PubChem or ChEMBL.</p>
+            </div>
 
-        <div id="pane-single">
-          <div class="field">
-            <label class="label" for="smiles">Kode struktur (SMILES)</label>
-            <textarea id="smiles" spellcheck="false" placeholder="Contoh: O=c1c(O)c(-c2ccc(O)c(O)c2)oc2cc(O)cc(O)c12"></textarea>
-          </div>
-          <div class="btn-row" style="margin-top:14px">
-            <button class="btn" id="run">${icon('play')} Jalankan</button>
-            <button class="btn btn--ghost btn--sm" id="clear">Bersihkan</button>
-          </div>
-          <div style="margin-top:18px">
-            <div class="label" style="margin-bottom:8px">Contoh senyawa</div>
-            <div class="chips" id="chips">
-              ${EXAMPLES.map(([n, s], i) => `<button class="chip" data-ex="${i}"><span class="chip__dot"></span>${esc(n)}</button>`).join('')}
+            <div id="pane-batch" hidden>
+              <div class="field">
+                <label class="lbl" for="file">CSV file</label>
+                <input type="file" id="file" accept=".csv,.txt,.smi">
+              </div>
+              <div class="field" style="margin-top:14px">
+                <label class="lbl" for="btext">Or one SMILES per line</label>
+                <textarea id="btext" rows="4" spellcheck="false" placeholder="CCO&#10;c1ccccc1O"></textarea>
+              </div>
+              <div class="btn-row" style="margin-top:14px">
+                <button class="btn" id="runb">Run batch</button>
+                <button class="btn btn--ghost btn--sm" id="sample">Load 12 examples</button>
+              </div>
+              <div style="margin-top:16px" id="bprog" hidden>
+                <div class="progress"><i id="bbar"></i></div>
+                <p class="fine" id="bstat" style="margin-top:8px"></p>
+              </div>
+              <p class="fine" style="margin-top:16px">Recognised columns: <span class="mono">smiles</span>
+                (required), <span class="mono">id</span> and <span class="mono">name</span>. Up to 2,000 rows.</p>
             </div>
           </div>
-          <div class="note note--info" style="margin-top:18px">
-            <span class="note__ic">${icon('info')}</span>
-            <div><b>Apa itu SMILES?</b> Cara menulis struktur molekul sebagai satu baris teks.
-            Misalnya <span class="mono">CCO</span> berarti etanol. Kamu bisa menyalinnya dari PubChem atau ChEMBL.</div>
-          </div>
+          <div id="out">${emptyState()}</div>
         </div>
-
-        <div id="pane-batch" hidden>
-          <div class="field">
-            <label class="label" for="file">Berkas CSV</label>
-            <input type="file" id="file" accept=".csv,.txt,.smi">
-          </div>
-          <div class="field" style="margin-top:14px">
-            <label class="label" for="btext">Atau tempel satu SMILES per baris</label>
-            <textarea id="btext" spellcheck="false" placeholder="CCO&#10;c1ccccc1O"></textarea>
-          </div>
-          <div class="btn-row" style="margin-top:14px">
-            <button class="btn" id="runb">${icon('play')} Jalankan</button>
-            <button class="btn btn--ghost btn--sm" id="sample">Muat 12 contoh</button>
-          </div>
-          <div style="margin-top:16px" id="bprog" hidden>
-            <div class="progress"><i id="bbar"></i></div>
-            <div class="muted" id="bstat" style="margin-top:7px"></div>
-          </div>
-          <div class="note" style="margin-top:16px">
-            <span class="note__ic">${icon('info')}</span>
-            <div>Kolom yang dikenali: <span class="mono">smiles</span> (wajib), <span class="mono">id</span> dan
-            <span class="mono">name</span> (opsional). Batas aman peramban sekitar 2.000 senyawa.</div>
-          </div>
-        </div>
-      </div>
-
-      <div id="out">${emptyState()}</div>
+      </section>
     </div>`;
 
   $('#chips').addEventListener('click', (e) => {
@@ -369,682 +658,681 @@ function renderAnalisis() {
     runSingle();
   });
   $('#run').addEventListener('click', runSingle);
-  $('#clear').addEventListener('click', () => { $('#smiles').value = ''; releaseCurrent(); $('#out').innerHTML = emptyState(); });
+  $('#clear').addEventListener('click', () => { $('#smiles').value = ''; release(); $('#out').innerHTML = emptyState(); });
   $('#smiles').addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') runSingle(); });
   $('#runb').addEventListener('click', runBatch);
-  $('#sample').addEventListener('click', loadBatchTemplate);
+  $('#sample').addEventListener('click', loadSample);
   $$('.seg [data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  setEngineState(S.engine === 'ready' ? 'ready' : 'loading');
 }
 
 function setMode(mode) {
   S.mode = mode;
-  const seg = $('.seg');
-  if (!seg) return;
+  if (!$('.seg')) return;
   $$('.seg [data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
   $('#pane-single').hidden = mode !== 'single';
   $('#pane-batch').hidden = mode !== 'batch';
-  if (!S.current && mode === 'single') $('#out').innerHTML = emptyState();
+  if (mode === 'single' && !S.current) $('#out').innerHTML = emptyState();
   if (mode === 'batch' && !S.batch.length) $('#out').innerHTML = emptyState('batch');
 }
 
 function emptyState(kind = 'single') {
-  return `<div class="card" style="text-align:center;padding:46px 26px">
-    <img src="assets/img/empty-analysis.svg" alt="" width="300" height="220" style="max-width:260px;margin:0 auto 12px">
-    <div class="card__title" style="font-size:18px">${kind === 'batch' ? 'Belum ada berkas yang diproses' : 'Belum ada senyawa yang diperiksa'}</div>
-    <p class="muted" style="max-width:46ch;margin:8px auto 0">
+  const anchors = S.model?.anchors ?? [];
+  const scale = anchors.length
+    ? `<figure class="fig" style="margin:0 0 30px">
+        <div style="aspect-ratio:${railW()}/172">${C.rail({
+          value: null, low: null, high: null, refs: anchors, showZones: true,
+          width: railW(), height: 172,
+        })}</div>
+        <figcaption class="fine" style="margin-top:10px">Every result is read against this scale. The two marks are measured
+          compounds: the natural product the drug class came from, and an approved inhibitor.</figcaption>
+      </figure>`
+    : '';
+  const sections = [
+    ['01', 'The reading', 'predicted IC₅₀ with an interval, placed on the scale above'],
+    ['02', 'Structure', 'a 3D conformer, the InChIKey, and the physicochemical numbers'],
+    ['03', 'Can this be trusted?', 'nearest training compounds and the error measured in that band'],
+    ['04', 'Drug-likeness', 'Lipinski in full, the other five rule sets as a count'],
+    ['05', 'Structural alerts', `${ALERTS.length} published substructure patterns, matched and named`],
+    ['06', 'Plant sources', 'where the compound has been reported, with lookups prefilled'],
+    ['07', 'What to do next', 'the calculations and the assays that would test this reading'],
+  ];
+  return `<div class="card" style="padding:30px 32px 34px">
+    <p class="lbl">${kind === 'batch' ? 'No file processed yet' : 'No compound analysed yet'}</p>
+    <p class="note" style="max-width:62ch;margin:10px 0 28px">
       ${kind === 'batch'
-        ? 'Unggah CSV atau tempel daftar SMILES di sebelah kiri, lalu tekan Jalankan.'
-        : 'Pilih salah satu contoh senyawa di sebelah kiri — hasilnya muncul lengkap di sini dalam sekejap.'}
-    </p></div>`;
+        ? 'Upload a CSV or paste a list of SMILES strings, then run the batch. Each row comes back with a prediction, a similarity score and a domain verdict, sortable by any column.'
+        : 'Pick one of the example compounds. Phlorizin and dapagliflozin are both in the training set, so you can check the model against an answer that is already known.'}
+    </p>
+    ${kind === 'batch' ? '' : scale}
+    <p class="lbl" style="margin-bottom:12px">What comes back</p>
+    <ol class="toc">${sections.map(([n, h, d]) => `<li>
+      <span class="toc__n mono">${n}</span>
+      <span class="toc__h">${h}</span>
+      <span class="toc__d">${d}</span></li>`).join('')}</ol>
+  </div>`;
 }
 
-function releaseCurrent() {
+function release() {
   if (S.viewer) { S.viewer.destroy(); S.viewer = null; }
   if (S.current?.parsed) chem.release(S.current.parsed);
   S.current = null;
 }
 
-async function runSingle() {
+function runSingle() {
   const smiles = $('#smiles').value.trim();
   if (!smiles) return;
-  releaseCurrent();
-
+  if (!S.model) { S.pending = runSingle; return; }
+  release();
   const parsed = chem.readSmiles(smiles);
   if (!parsed.ok) {
     $('#out').innerHTML = `<div class="card">
-      <div class="note note--bad"><span class="note__ic">${icon('x')}</span><div>
-        <b>SMILES belum bisa dibaca: ${esc(parsed.error)}</b>
-        <div style="margin-top:6px">Masukan: <span class="mono">${esc(parsed.input)}</span></div>
-        <div style="margin-top:8px">Periksa tanda kurung dan nomor cincin yang berpasangan. Kesalahan penulisan
-        sengaja ditampilkan terpisah dan tidak pernah dilaporkan sebagai "senyawa tidak aktif".</div>
+      <div class="callout callout--accent">${icon('alert')}<div>
+        <b>That SMILES could not be parsed: ${esc(parsed.error)}</b><br>
+        Input: <span class="mono">${esc(parsed.input)}</span><br>
+        Check that brackets and ring-closure digits are paired. A parsing failure is reported as a
+        failure here; it is never passed off as a prediction of inactivity.
       </div></div></div>`;
     return;
   }
-
+  const pred = S.model.predict(parsed.fp);
   const admet = computeAdmet(parsed);
   const tox = computeTox(parsed);
-  let plant = S.plants ? S.plants.lookup(parsed.inchikey) : null;
+  const plant = S.plants ? S.plants.lookup(parsed.inchikey) : null;
   const key3d = S.mol3d.by_inchikey[parsed.inchikey];
-  let mol3d = key3d ? S.mol3d.molecules[key3d] : null;
-  let pred = null;
-  let comparisons = null;
-  let consensus = null;
-  let engine = 'browser-wasm';
-  let usedFallback = false;
-
-  if (S.backend.available) {
-    $('#out').innerHTML = `<div class="card" style="padding:32px;text-align:center">
-      <div class="card__title">Menghitung prediksi Project-SGLT2…</div>
-      <p class="muted" style="margin:6px 0 0">Menjalankan Multi-FP MinMax-SVR, 4 model pembanding${mol3d ? '' : ', konformer 3D'}, dan pencarian IBFI.</p>
-    </div>`;
-    try {
-      const apiRes = await predictViaApi(smiles, { include_3d: !mol3d, include_ibfi: true });
-      pred = apiRes.prediction;
-      comparisons = apiRes.comparisons || null;
-      consensus = apiRes.consensus || null;
-      engine = apiRes.engine || 'project-sglt2-python';
-      if (!mol3d && apiRes.mol3d) {
-        mol3d = { ...apiRes.mol3d, dynamic: true };
-      }
-      if (apiRes.ibfi) {
-        if (plant && plant.record) {
-          plant = { ...plant, ibfi: apiRes.ibfi };
-        } else {
-          plant = {
-            status: apiRes.ibfi.match_type === 'exact' ? 'ibfi_found' : 'ibfi_skeleton',
-            ibfi: apiRes.ibfi,
-          };
-        }
-      }
-    } catch (err) {
-      console.warn('Backend API gagal, beralih ke model browser:', err);
-      usedFallback = true;
-    }
-  }
-
-  if (!pred) {
-    pred = S.model.predict(parsed.fp);
-  }
-  if (parsed._holder === null) return;
   S.current = {
-    parsed, pred, comparisons, consensus, engine, usedFallback,
-    admet, tox, plant, mol3d, hi: null, view3d: !!mol3d,
+    parsed, pred, admet, tox, plant,
+    mol3d: key3d ? S.mol3d.molecules[key3d] : null,
+    highlight: null, view3d: Boolean(key3d),
   };
   renderResult();
 }
 
 function renderResult() {
-  const { parsed, pred, comparisons, consensus, engine, usedFallback, admet, tox, plant, mol3d, hi, view3d } = S.current;
+  const { parsed, pred, admet, tox, plant, mol3d, highlight, view3d } = S.current;
   const dark = document.documentElement.dataset.theme === 'dark';
-  const svg2d = chem.drawSvg(parsed, { width: 460, height: 350, dark, highlightAtoms: hi ? highlightFor(parsed, hi) : [] });
-  const head = T.headline(pred, admet, tox);
-  const pot = T.potencyText(pred);
-  const conf = T.confidenceText(pred);
-  const confTone = pred.confidence === 'tinggi' ? 'good' : pred.confidence === 'sedang' ? 'warning' : 'serious';
-  const d = parsed.descriptors;
-  const isPythonEngine = engine === 'project-sglt2-python';
-
-  const markers = [];
-  const refs = S.model.ref;
-  if (refs?.pic50) {
-    markers.push({ label: 'Ambang kandidat', pic50: 7, note: 'IC₅₀ = 100 nM' });
-    markers.push({ label: 'Rata-rata data latih', pic50: refs.pic50.reduce((a, b) => a + b, 0) / refs.pic50.length });
-  }
+  const anchors = S.anchors;
+  const v = T.verdict(pred, admet, tox);
+  const pot = T.potency(pred, anchors);
+  const conf = T.confidence(pred);
+  const steps = T.nextSteps(pred, admet, tox);
+  const measured = (S.metrics?.applicability_domain || []).map((b) => {
+    const [lo, hi] = b.range.split('-').map(Number);
+    return { lo, hi, n: b.n, mae: b.MAE };
+  });
+  // the scale always spans 0 to 1, even where the test set had no compounds to measure
+  const bands = measured.length && measured[0].lo > 0
+    ? [{ lo: 0, hi: measured[0].lo, n: 0, mae: null }, ...measured]
+    : measured;
+  const displayName = mol3d?.name || plant?.record?.compound || null;
+  const ic = formatIC50(pred.ic50nM).split(' ');
 
   $('#out').innerHTML = `
-    <div class="card card--brand" style="margin-bottom:18px">
-      <div class="note note--${head.tone === 'neutral' ? 'info' : head.tone === 'good' ? 'good' : head.tone === 'warning' ? 'warn' : 'bad'}">
-        <span class="note__ic">${icon(head.icon)}</span><div><b>${esc(head.text)}</b></div>
-      </div>
+    <div class="callout ${v.tone === 'good' ? 'callout--accent' : ''}" style="margin-bottom:24px">
+      ${icon(v.tone === 'good' ? 'check' : 'info')}<div><b>${esc(v.text)}</b></div>
     </div>
 
-    <!-- LANGKAH 1 -->
-    <div class="step">
-      <div class="step__n">1</div>
-      <div class="step__title">Inilah molekulmu</div>
-      <div class="step__lead">Seret gambarnya untuk memutar. Setiap bola adalah satu atom, setiap batang adalah ikatan kimia.</div>
-      <div class="card">
-        <div class="grid-2" style="gap:20px">
-          <div>
-            <div class="viewer" id="vwrap">
-              ${mol3d ? '<canvas id="v3d"></canvas>' : ''}
-              <div class="viewer__2d" id="v2d" ${mol3d && view3d ? 'hidden' : ''}>${svg2d || '<span class="muted">Struktur tidak dapat digambar</span>'}</div>
-              <div class="viewer__bar">
-                ${mol3d ? `<span class="seg">
-                  <button data-v="3d" aria-pressed="${view3d}">3D</button>
-                  <button data-v="2d" aria-pressed="${!view3d}">2D</button>
-                </span>` : '<span class="viewer__hint">Tampilan 2D</span>'}
-                ${mol3d && view3d ? `<span class="viewer__hint">${icon('rotate')} seret untuk memutar</span>` : '<span></span>'}
+    <div class="plate">
+
+      <!-- A · affinity and confidence -->
+      <section class="card">
+        <div class="panel__h">
+          <span class="panel__l">A</span>
+          <h2 class="panel__t">Affinity</h2>
+          <span class="fine">against ${anchors.length} measured drugs</span>
+        </div>
+        <div class="panel__b">
+          <p class="note" style="max-width:74ch;margin-bottom:24px">${esc(pot.whatIsIc50)}</p>
+          <div class="readout-row">
+            <div>
+              <div class="ro__k">Predicted IC&#8325;&#8320;</div>
+              <div class="ro__v">${esc(ic[0])}<small>${esc(ic[1] || 'nM')}</small></div>
+              <div class="ro__s">${esc(formatIC50(pred.ic50Low))} to ${esc(formatIC50(pred.ic50High))}</div>
+            </div>
+            <div>
+              <div class="ro__k">pIC&#8325;&#8320;</div>
+              <div class="ro__v ro__v--sm">${n2(pred.pic50)}</div>
+              <div class="ro__s">&plusmn; ${n2(pred.sd)}</div>
+            </div>
+            <div class="tags" style="margin-bottom:8px">
+              ${tag(pred.potencyClass.tone, pred.potencyClass.label)}
+              ${tag(pred.confidence === 'high' ? 'good' : 'warn', `${pred.confidence} confidence`)}
+            </div>
+          </div>
+
+          <div style="margin-top:24px;aspect-ratio:${railW()}/176">
+            ${C.rail({ value: pred.pic50, low: pred.pic50Low, high: pred.pic50High, refs: anchors, width: railW(), height: 176 })}
+          </div>
+
+          <div class="callout" style="margin-top:16px">${icon('info')}<div>
+            ${esc(pot.meaning)} ${esc(pot.comparison)}<br><br>${esc(pot.range)}
+          </div></div>
+
+          <hr class="rule" style="margin:32px 0 24px">
+
+          <p class="lbl">How far this reading can be trusted</p>
+          <div class="cols-2" style="gap:36px;align-items:start">
+            <div>
+              <h3 style="font-size:18px;margin-bottom:8px">${esc(conf.heading)}</h3>
+              <p class="note">${esc(conf.body)}</p>
+              ${C.similarityScale({ value: pred.similarity, bands, width: narrow() ? 340 : 420 })}
+              <details style="margin-top:16px">
+                <summary class="lbl" style="cursor:pointer;margin:0">Where the 0.30 and 0.50 cut-offs come from</summary>
+                <p class="note" style="margin-top:10px">${esc(THRESHOLDS.basis)} The error measured in each
+                  band on the held-out test set is the evidence for the split.</p>
+                <ul class="note" style="padding-left:18px;margin:0">
+                  ${THRESHOLDS.references.map((r) => `<li style="margin-bottom:6px">${esc(r.text)} <a href="${esc(r.url)}" target="_blank" rel="noopener">link</a></li>`).join('')}
+                </ul>
+              </details>
+            </div>
+            <div id="nn-table"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- B · structure -->
+      <section class="card">
+        <div class="panel__h">
+          <span class="panel__l">B</span>
+          <h2 class="panel__t">Structure</h2>
+          <span class="fine">${mol3d ? 'conformer from ETKDG, optimised with MMFF94' : 'no precomputed conformer; the flat skeleton is in panel D'}</span>
+        </div>
+        <div class="panel__b">
+          <div class="split" style="gap:32px;align-items:start">
+            <div>
+              ${mol3d ? `<div class="viewer">
+                <canvas id="v3d"></canvas>
+                <div class="viewer__bar"><span>real coordinates, not an illustration</span><span>drag to rotate</span></div>
+              </div>
+              <div class="atoms" style="margin-top:12px">${[['C', 'carbon'], ['O', 'oxygen'], ['N', 'nitrogen'], ['S', 'sulfur'], ['Cl', 'chlorine']]
+                .filter(([e]) => mol3d.atoms.some((a) => a.e === e))
+                .map(([e, n]) => `<span><i style="display:inline-block;width:8px;height:8px;margin-right:6px;background:${S.mol3d.cpk[e]}"></i>${n}</span>`).join('')}</div>`
+                : `<div class="callout">${icon('info')}<div>This compound has no precomputed 3D conformer in the
+                  shipped set, so only the flat structure is shown. The prediction does not use 3D geometry, so
+                  nothing is lost from the reading itself.</div></div>`}
+            </div>
+            <div>
+              <dl class="deflist">
+                ${displayName ? `<div><dt>Identified as</dt><dd><span class="v" style="font-family:var(--sans)">${esc(displayName)}</span></dd></div>` : ''}
+                <div><dt>Molecular weight</dt><dd><span class="v">${n2(parsed.descriptors.mw, 1)}</span><span class="u">Da</span></dd></div>
+                <div><dt>Heavy atoms</dt><dd><span class="v">${parsed.descriptors.heavyAtoms}</span></dd></div>
+                <div><dt>Rings</dt><dd><span class="v">${parsed.descriptors.rings}</span></dd></div>
+                <div><dt>InChIKey</dt><dd><span class="v" style="font-size:11.5px">${esc(parsed.inchikey || 'not computed')}</span></dd></div>
+              </dl>
+              <p class="lbl" style="margin:20px 0 8px">Canonical SMILES</p>
+              <p class="mono" style="font-size:11.5px;color:var(--muted);word-break:break-all;background:var(--sunk);padding:12px;margin:0">${esc(parsed.canonical)}</p>
+              ${parsed.saltRemoved ? `<div class="callout" style="margin-top:16px">${icon('info')}<div>The input held more than one fragment. The largest was kept, matching the standardisation step in the training pipeline.</div></div>` : ''}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- C · drug-likeness -->
+      <section class="card">
+        <div class="panel__h">
+          <span class="panel__l">C</span>
+          <h2 class="panel__t">Drug-likeness</h2>
+          <span class="fine">published rules computed here, not a trained ADMET model</span>
+        </div>
+        <div class="panel__b">
+          <div class="split" style="gap:32px;align-items:start">
+            <div>
+              <p class="lbl">Lipinski rule of five &middot; ${admet.lipinski.violations} violation${admet.lipinski.violations === 1 ? '' : 's'}, ${esc(admet.lipinski.allowance)}</p>
+              <dl class="deflist">
+                ${admet.lipinski.criteria.map((c) => `
+                  <div>
+                    <dt><span class="dot${c.ok ? ' dot--on' : ''}" style="margin-right:10px"></span>${esc(c.label)}</dt>
+                    <dd><span class="u">limit ${esc(c.limit)}</span><span class="v">${c.value}</span><span class="u">${esc(c.unit === 'count' ? '' : c.unit)}</span></dd>
+                  </div>`).join('')}
+              </dl>
+              <p class="note" style="margin-top:16px">
+                <strong>${admet.others.passed} of ${admet.others.total}</strong> further rule sets are satisfied:
+                ${admet.others.sets.map((s) => `<span class="mono" style="font-size:12.5px"><span class="dot${s.pass ? ' dot--on' : ''}" style="margin:0 5px 0 2px"></span>${esc(s.name)}</span>`).join(' ')}
+              </p>
+              <details style="margin-top:12px">
+                <summary class="lbl" style="cursor:pointer;margin:0">What those rule sets test</summary>
+                <dl class="deflist" style="margin-top:8px">
+                  ${admet.others.sets.map((s) => `<div><dt>${esc(s.name)}</dt><dd><span class="u" style="max-width:34ch;text-align:right">${esc(s.summary)}, ${esc(s.citation)}</span></dd></div>`).join('')}
+                </dl>
+              </details>
+            </div>
+            <div>
+              <dl class="deflist" style="margin-bottom:20px">
+                <div><dt>GI absorption</dt><dd><span class="u" style="max-width:26ch;text-align:right">${esc(admet.absorption.basis)}</span><span class="v" style="font-family:var(--sans)">${esc(admet.absorption.level)}</span></dd></div>
+                <div><dt>Brain penetration</dt><dd><span class="u" style="max-width:26ch;text-align:right">${esc(admet.bbb.basis)}</span><span class="v" style="font-family:var(--sans)">${esc(admet.bbb.level)}</span></dd></div>
+                <div><dt>Water solubility</dt><dd><span class="u">${esc(admet.solubility.citation)}</span><span class="v">log S ${n2(admet.solubility.logS)}</span></dd></div>
+                <div><dt>Bioavailability score</dt><dd><span class="u" style="max-width:24ch;text-align:right">${esc(admet.bioavailability.basis)}</span><span class="v">${admet.bioavailability.value}</span></dd></div>
+                <div><dt>Synthetic complexity</dt><dd><span class="u">rings and stereocentres, not Ertl SAscore</span><span class="v">${admet.complexity.value} / 10</span></dd></div>
+              </dl>
+              ${C.physchemMap({ point: admet.point, width: cw(440) })}
+            </div>
+          </div>
+          <div style="margin-top:24px" id="prop-table"></div>
+          <div class="callout" style="margin-top:16px">${icon('info')}<div>${esc(T.admetSummary(admet))}</div></div>
+        </div>
+      </section>
+
+      <!-- D · structural alerts, on the flat skeleton -->
+      <section class="card">
+        <div class="panel__h">
+          <span class="panel__l">D</span>
+          <h2 class="panel__t">Structural alerts</h2>
+          <span class="fine">${ALERTS.length} substructure patterns from ToxAlerts, Brenk and PAINS</span>
+        </div>
+        <div class="panel__b">
+          <div class="tags" style="margin-bottom:20px">
+            ${tag(tox.clean ? 'good' : 'warn', `${tox.nAlerts} pattern${tox.nAlerts === 1 ? '' : 's'} matched`)}
+            ${tox.herg.flagged ? tag('warn', 'hERG screen fired') : tag('good', 'hERG screen clear')}
+          </div>
+          <div class="split" style="gap:32px;align-items:start">
+            <div>
+              <div class="viewer__2d" id="v2d">${chem.drawSvg(parsed, { width: 460, height: 340, dark, highlightAtoms: highlight ? highlightFor(parsed, highlight) : [] }) || '<p class="fine">Could not draw this structure.</p>'}</div>
+              <p class="fine" style="margin-top:10px" id="v2d-cap">${tox.nAlerts
+                ? 'Point at an alert to mark the atoms it matched. Select it to keep the mark.'
+                : 'No pattern matched, so nothing is marked.'}</p>
+            </div>
+            <div>
+              ${tox.nAlerts === 0
+                ? `<div class="callout">${icon('check')}<div>None of the ${ALERTS.length} patterns matched this structure.</div></div>`
+                : tox.alerts.map((a) => `
+                  <button class="alert-btn" data-alert="${esc(a.key)}" aria-pressed="${String(highlight === a.key)}"
+                    style="display:flex;gap:16px;align-items:baseline;justify-content:space-between;border-bottom:1px solid var(--rule);padding:12px 0;width:100%">
+                    <span style="text-align:left"><b style="font-size:14.5px">${esc(a.name)}${a.count > 1 ? ` &times;${a.count}` : ''}</b><br><span class="fine">${esc(a.why)}</span></span>
+                    ${tag(a.severity === 3 ? 'warn' : null, `severity ${a.severity}/3`)}
+                  </button>`).join('')}
+              ${C.levels({
+                rows: tox.endpoints.map((e) => ({
+                  label: e.label, level: e.level, tone: e.tone,
+                  levelLabel: ['clear', 'check', 'caution', 'priority'][e.level],
+                  tip: `${e.note}${e.alerts.length ? `<br>Triggered by: ${e.alerts.map((a) => a.name).join(', ')}` : ''}`,
+                })),
+              })}
+              <p class="fine" style="margin-top:8px">Filled cells count the matching patterns weighted by
+                severity. This is a flag for attention, not a probability of toxicity.</p>
+            </div>
+          </div>
+          <div class="callout" style="margin-top:16px">${icon('info')}<div>${esc(T.toxSummary(tox))}</div></div>
+        </div>
+      </section>
+
+      <!-- E · plant sources -->
+      <section class="card">
+        <div class="panel__h">
+          <span class="panel__l">E</span>
+          <h2 class="panel__t">Plant sources</h2>
+          <span class="fine">local InChIKey index${S.plants?.custom ? ', replaced with your own data' : ''}</span>
+        </div>
+        <div class="panel__b">
+          ${plantBlock(plant, parsed)}
+          <div class="callout" style="margin-top:16px">${icon('info')}<div>${T.plantSummary(plant, parsed.inchikey)}</div></div>
+        </div>
+      </section>
+
+      <!-- F · what to do next -->
+      <section class="card">
+        <div class="panel__h">
+          <span class="panel__l">F</span>
+          <h2 class="panel__t">What to do next</h2>
+        </div>
+        <div class="panel__b">
+          <div class="split" style="gap:32px;align-items:start">
+            <div>
+              <p class="lbl">Before the bench</p>
+              <ol class="note" style="padding-left:18px;margin:0">
+                ${steps.computational.map((s) => `<li style="margin-bottom:8px">${esc(s)}</li>`).join('')}
+              </ol>
+            </div>
+            <div>
+              <p class="lbl">At the bench, and after</p>
+              ${steps.laboratory.length
+                ? `<ol class="note" style="padding-left:18px;margin:0">${steps.laboratory.map((s) => `<li style="margin-bottom:8px">${esc(s)}</li>`).join('')}</ol>`
+                : '<p class="note" style="margin:0">Nothing is proposed for the bench at this affinity. Assay time is expensive and this compound has not earned it yet.</p>'}
+            </div>
+          </div>
+          <hr class="rule" style="margin:24px 0">
+          <div class="split" style="gap:32px;align-items:start">
+            <div>
+              <p class="lbl">Check this against</p>
+              ${verificationLinks(parsed.canonical, displayName).map((l) => `
+                <a class="linkrow" href="${esc(l.url)}" target="_blank" rel="noopener"
+                  style="align-items:baseline;gap:10px;padding:8px 0;text-decoration:none">
+                  ${icon('external')}<b>${esc(l.name)}</b><span class="fine">${esc(l.what)}</span></a>`).join('')}
+            </div>
+            <div>
+              <p class="lbl">Take it with you</p>
+              <div class="btn-row">
+                <button class="btn btn--sm" id="dl-csv">${icon('download')}Download CSV</button>
+                <button class="btn btn--ghost btn--sm" id="dl-json">JSON</button>
+                <button class="btn btn--ghost btn--sm" id="cp">Copy SMILES</button>
+                <button class="btn btn--ghost btn--sm" id="pr">Print</button>
               </div>
             </div>
-            ${mol3d ? `<div class="legend-atoms">
-              ${[['C', 'Karbon'], ['O', 'Oksigen'], ['N', 'Nitrogen'], ['S', 'Belerang'], ['Cl', 'Klor'], ['F', 'Fluor'], ['Br', 'Brom']]
-                .filter(([e]) => mol3d.atoms.some((a) => a.e === e))
-                .map(([e, n]) => `<span><i style="background:${S.mol3d.cpk[e] || '#9aa0b4'}"></i>${n}</span>`).join('')}
-            </div>${mol3d.dynamic ? `<p class="muted" style="margin-top:8px">${pill('brand', '3D ETKDG + MMFF94 (Project-SGLT2)', 'atom')}</p>` : ''}` : `<p class="muted" style="margin-top:10px">Tampilan 3D tersedia untuk senyawa pilihan yang konformernya sudah dihitung (atau jalankan backend Python untuk konformer 3D real-time).
-              Struktur 2D di atas tetap akurat dan dipakai untuk seluruh perhitungan.</p>`}
-          </div>
-          <div>
-            <dl class="kv">
-              <dt>Nama / kode</dt><dd>${esc(mol3d?.name || plant?.record?.compound || plant?.ibfi?.name || 'Senyawa tanpa nama di indeks')}</dd>
-              <dt>Massa molekul</dt><dd>${nf(d.mw, 1)} g/mol</dd>
-              <dt>Jumlah atom berat</dt><dd>${d.heavyAtoms} atom · ${d.rings} cincin</dd>
-              <dt>Kode identitas</dt><dd class="mono" style="font-size:12px">${esc(parsed.inchikey || '-')}</dd>
-            </dl>
-            <div class="label" style="margin:16px 0 6px">SMILES terstandar</div>
-            <div class="mono" style="font-size:12px;background:var(--surface-2);padding:11px 13px;border-radius:12px;word-break:break-all;color:var(--ink-2)">${esc(parsed.canonical)}</div>
-            ${parsed.saltRemoved ? `<div class="note" style="margin-top:12px"><span class="note__ic">${icon('info')}</span>
-              <div>Masukan memuat lebih dari satu bagian (kemungkinan garam). Bagian terbesar yang dipakai, sesuai langkah standarisasi penelitian.</div></div>` : ''}
           </div>
         </div>
-      </div>
+      </section>
     </div>
 
-    <!-- LANGKAH 2 -->
-    <div class="step">
-      <div class="step__n">2</div>
-      <div class="step__title">Seberapa kuat menghambat SGLT2?</div>
-      <div class="step__lead">${esc(pot.apaItu)}</div>
-      <div class="card">
-        <div style="display:flex;gap:30px;flex-wrap:wrap;align-items:flex-end;margin-bottom:6px">
-          <div>
-            <div class="kpi__label">Perkiraan IC₅₀</div>
-            <div class="kpi__value kpi__value--xl">${esc(formatIC50(pred.ic50nM).split(' ')[0])}<span class="kpi__unit">${esc(formatIC50(pred.ic50nM).split(' ')[1] || 'nM')}</span></div>
-            <div class="kpi__sub">rentang ${esc(formatIC50(pred.ic50High))} – ${esc(formatIC50(pred.ic50Low))}</div>
-          </div>
-          <div>
-            <div class="kpi__label">pIC₅₀</div>
-            <div class="kpi__value">${nf(pred.pic50)}</div>
-            <div class="kpi__sub">± ${nf(pred.sd)}</div>
-          </div>
-          <div class="pills" style="margin-bottom:6px">
-            ${pill(pred.potencyClass.tone, pred.potencyClass.label, 'target')}
-            ${pill(confTone, `Kepercayaan ${pred.confidence}`, 'shield')}
-            ${pill(isPythonEngine ? 'brand' : '', isPythonEngine ? 'Project-SGLT2 · count + chirality' : 'Browser WASM · biner', 'atom')}
-          </div>
-        </div>
-        ${usedFallback ? `<div class="note note--warn" style="margin:8px 0 12px"><span class="note__ic">${icon('alert')}</span><div>Backend Project-SGLT2 sedang tidak merespons, sehingga prediksi dihitung dengan model fallback di peramban.</div></div>` : ''}
-        <div style="margin-top:4px">${C.potencyScale({ pic50: pred.pic50, low: pred.pic50Low, high: pred.pic50High, markers })}</div>
-        <div class="note" style="margin-top:14px"><span class="note__ic">${icon('info')}</span>
-          <div><b>Artinya:</b> ${pot.arti} ${pot.rentang}</div></div>
-        ${comparisons?.length ? `
-        <div style="margin-top:20px;padding-top:18px;border-top:1px solid var(--line)">
-          <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-            <div>
-              <div style="font-size:15px;font-weight:750">Perbandingan lintas ${1 + comparisons.length} model Project-SGLT2</div>
-              <div class="muted">Konsensus lintas model: rata-rata pIC₅₀ <b>${nf(consensus?.mean_pic50)} ± ${nf(consensus?.std_pic50)}</b> (rentang ${nf(consensus?.min_pic50)} – ${nf(consensus?.max_pic50)})</div>
-            </div>
-          </div>
-          <div class="grid-2" style="gap:18px;align-items:center">
-            <div>
-              ${C.bars({
-                rows: [
-                  { label: 'Multi-FP MinMax-SVR (Utama)', value: pred.pic50, highlight: true, color: 'var(--s1)', note: 'Model utama (6.311 fitur count + chirality)' },
-                  ...comparisons.map((c, idx) => ({
-                    label: c.label,
-                    value: c.pic50,
-                    highlight: false,
-                    color: ['var(--s3)', 'var(--s4)', 'var(--s2)', 'var(--s5)'][idx % 4],
-                    note: `${c.features} · R² uji ${nf(c.test_r2, 3)}`,
-                  })),
-                ],
-                width: 480, unit: 'pIC₅₀', valueFmt: (v) => nf(v, 2),
-              })}
-            </div>
-            <div class="t-wrap">
-              <table>
-                <thead><tr><th>Model</th><th>Fitur</th><th class="num">pIC₅₀</th><th class="num">IC₅₀</th></tr></thead>
-                <tbody>
-                  <tr><td><b>Multi-FP MinMax-SVR</b> ${pill('brand', 'Utama')}</td><td>Multi-FP (6.311)</td><td class="num"><b>${nf(pred.pic50)}</b></td><td class="num"><b>${esc(formatIC50(pred.ic50nM))}</b></td></tr>
-                  ${comparisons.map((c) => `<tr><td>${esc(c.label)}</td><td>${esc(c.features)}</td><td class="num">${nf(c.pic50)}</td><td class="num">${esc(formatIC50(c.ic50nM))}</td></tr>`).join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>` : ''}
-      </div>
-    </div>
+    <figure class="legend">
+      <figcaption class="legend__t" id="fig-legend">${figureLegend({ parsed, pred, admet, tox, plant, mol3d, displayName, conf })}</figcaption>
+      <button class="btn btn--ghost btn--sm" id="cp-legend">${icon('copy')}Copy legend</button>
+    </figure>`;
 
-    <!-- LANGKAH 3 -->
-    <div class="step">
-      <div class="step__n">3</div>
-      <div class="step__title">Seberapa pantas hasil ini dipercaya?</div>
-      <div class="step__lead">Model hanya bisa diandalkan untuk molekul yang mirip dengan yang pernah dipelajarinya.</div>
-      <div class="card">
-        <div style="display:flex;gap:26px;align-items:center;flex-wrap:wrap">
-          <div style="flex:none">${C.ring({ value: pred.similarity, label: nf(pred.similarity), sub: 'kemiripan', tone: confTone, size: 132 })}</div>
-          <div style="flex:1;min-width:240px">
-            <div style="font-size:17px;font-weight:750;margin-bottom:5px">${esc(conf.judul)}</div>
-            <p class="muted" style="margin-bottom:8px;font-size:13.5px">${conf.arti}</p>
-            <p class="muted" style="margin:0;font-size:13.5px">${conf.detail}</p>
-          </div>
-        </div>
-        ${pred.neighbours.filter((n) => n.similarity > 0).length ? `
-        <div class="t-wrap" style="margin-top:16px">
-          <table><thead><tr><th>Senyawa terdekat di data latih</th><th class="num">Kemiripan</th><th class="num">pIC₅₀ hasil uji lab</th></tr></thead>
-          <tbody>${pred.neighbours.filter((n) => n.similarity > 0).map((n) => `
-            <tr><td class="mono" style="font-size:12.5px">${esc(n.label)}</td>
-            <td class="num">${nf(n.similarity)}</td>
-            <td class="num">${Number.isFinite(n.pic50) ? nf(n.pic50) : '-'}</td></tr>`).join('')}
-          </tbody></table>
-        </div>` : ''}
-      </div>
-    </div>
-
-    <!-- LANGKAH 4 -->
-    <div class="step">
-      <div class="step__n">4</div>
-      <div class="step__title">Apakah cocok dijadikan obat minum?</div>
-      <div class="step__lead">Senyawa kuat belum tentu bisa jadi obat. Ia juga harus bisa diserap tubuh dan sampai ke sasarannya.</div>
-      <div class="card">
-        <div class="grid-2" style="gap:22px">
-          <div>
-            ${[['drop', 'Penyerapan di usus', admet.absorption.level, admet.absorption.tone, admet.absorption.basis],
-              ['shield', 'Masuk ke otak?', admet.bbb.level, admet.bbb.tone, admet.bbb.basis],
-              ['flask', 'Kelarutan dalam air', admet.solubility.level, admet.solubility.tone, `log S ${nf(admet.solubility.logS)} · sekitar ${nf(admet.solubility.mgPerMl, 2)} mg/mL`],
-              ['check', 'Aturan "mirip obat"', `${admet.rulesSummary.pass} dari ${admet.rulesSummary.total}`,
-                admet.rulesSummary.pass >= 5 ? 'good' : admet.rulesSummary.pass >= 3 ? 'warning' : 'serious',
-                'Lipinski, Ghose, Veber, Egan, Muegge, lead-likeness']]
-              .map(([ic, t, v, tone, dsc]) => `
-              <div class="fact">
-                <span class="fact__ic" style="color:var(--${tone === 'good' ? 'good' : tone === 'warning' ? 'warning' : 'serious'})">${icon(ic)}</span>
-                <span class="fact__body"><span class="fact__t">${esc(t)}</span><span class="fact__d">${esc(dsc)}</span></span>
-                <span class="fact__v">${esc(v)}</span>
-              </div>`).join('')}
-            <div class="t-wrap" style="margin-top:14px;max-height:270px">
-              <table><thead><tr><th>Sifat fisik molekul</th><th class="num">Nilai</th><th>Batas umum</th></tr></thead>
-              <tbody>${admet.physchem.slice(0, 8).map((r) => `<tr>
-                <td>${esc(r.label)}</td>
-                <td class="num">${typeof r.value === 'number' ? nf(r.value, Number.isInteger(r.value) ? 0 : 2) : esc(r.value)}</td>
-                <td style="color:var(--ink-3);font-size:12.5px">${r.ok ? `<span style="color:var(--good)">✓</span>` : `<span style="color:var(--warning)">!</span>`} ${esc(r.ref)}</td>
-              </tr>`).join('')}</tbody></table>
-            </div>
-          </div>
-          <div>
-            ${C.wlogpTpsa({ point: admet.eggPoint })}
-            <p class="muted" style="margin-top:8px">Titik ungu adalah senyawamu. Area hijau = kemungkinan besar terserap usus
-            (aturan Egan), area kuning = kemungkinan menembus otak. Untuk obat SGLT2, berada di hijau tapi di luar kuning adalah posisi ideal.</p>
-          </div>
-        </div>
-        <div class="note" style="margin-top:14px"><span class="note__ic">${icon('info')}</span><div>${T.admetText(admet)}</div></div>
-      </div>
-    </div>
-
-    <!-- LANGKAH 5 -->
-    <div class="step">
-      <div class="step__n">5</div>
-      <div class="step__title">Ada tanda bahaya pada strukturnya?</div>
-      <div class="step__lead">BioMoleX mencari ${ALERTS.length} pola gugus yang dikenal bermasalah di literatur toksikologi.</div>
-      <div class="card">
-        <div class="pills" style="margin-bottom:14px">
-          ${pill(tox.clean ? 'good' : tox.overall.tone, `${tox.nAlerts} tanda ditemukan`, tox.clean ? 'check' : 'alert')}
-          ${tox.herg.flagged ? pill('warning', 'Penyaring risiko jantung menyala', 'alert') : pill('good', 'Penyaring risiko jantung aman', 'check')}
-        </div>
-        <div class="grid-2" style="gap:20px">
-          <div>${C.levels({
-            rows: tox.endpoints.map((e) => ({
-              label: e.label, level: e.level, tone: e.tone, icon: e.icon,
-              levelLabel: ['Bersih', 'Perlu dicek', 'Waspada', 'Prioritas'][e.level],
-              tip: `${e.note}${e.alerts.length ? `<br><b>Pemicu:</b> ${e.alerts.map((a) => a.name).join(', ')}` : '<br>Tidak ada pemicu.'}`,
-            })),
-          })}
-            <p class="muted" style="margin-top:6px">Tiga kotak menunjukkan tingkat perhatian, dihitung dari jumlah dan
-            keparahan gugus yang ditemukan. Ini <b>bukan</b> peluang senyawa itu beracun.</p>
-          </div>
-          <div>
-            ${tox.nAlerts === 0
-              ? `<div class="note note--good"><span class="note__ic">${icon('check')}</span>
-                  <div>Tidak ada pola bermasalah yang cocok dari ${ALERTS.length} pola yang diperiksa.</div></div>`
-              : `<div class="stack" style="gap:10px">${tox.alerts.map((a) => `
-                  <button class="alert-btn" data-alert="${esc(a.key)}" aria-pressed="${String(hi === a.key)}">
-                    <span>
-                      <span class="fact__t">${esc(a.name)}${a.count > 1 ? ` ×${a.count}` : ''}</span>
-                      <span class="fact__d" style="display:block;margin-top:3px">${esc(a.why)}</span>
-                    </span>
-                    ${pill(a.severity === 3 ? 'critical' : a.severity === 2 ? 'serious' : 'warning', `${a.severity}/3`)}
-                  </button>`).join('')}</div>
-                <p class="muted" style="margin-top:8px">Klik salah satu untuk menyorot gugusnya pada struktur di Langkah 1.</p>`}
-          </div>
-        </div>
-        <div class="note" style="margin-top:14px"><span class="note__ic">${icon('info')}</span><div>${T.toxText(tox)}</div></div>
-      </div>
-    </div>
-
-    <!-- LANGKAH 6 -->
-    <div class="step">
-      <div class="step__n">6</div>
-      <div class="step__title">Ada di tumbuhan apa?</div>
-      <div class="step__lead">Kalau senyawanya bisa diambil dari tumbuhan yang tumbuh di Indonesia, penelitiannya jauh lebih mudah dilanjutkan.</div>
-      <div class="card">
-        ${plantBlock(plant, parsed)}
-        <div class="note" style="margin-top:14px"><span class="note__ic">${icon('info')}</span><div>${T.plantText(plant, parsed.inchikey)}</div></div>
-      </div>
-    </div>
-
-    <!-- LANGKAH 7 -->
-    <div class="step">
-      <div class="step__n">7</div>
-      <div class="step__title">Langkah berikutnya</div>
-      <div class="step__lead">Saran tindak lanjut dan tautan untuk memeriksa ulang hasil di layanan resmi.</div>
-      <div class="grid-2">
-        <div class="card">
-          <div class="card__head"><span class="card__ic">${icon('target')}</span><div class="card__title">Saran tindak lanjut</div></div>
-          <ol style="margin:0;padding-left:20px;font-size:13.5px;color:var(--ink-2);line-height:1.7">
-            ${T.nextSteps(pred, admet, tox).map((s) => `<li>${esc(s)}</li>`).join('')}
-          </ol>
-          <div class="btn-row" style="margin-top:16px">
-            <button class="btn btn--sm" id="dl-csv">${icon('download')} Unduh CSV</button>
-            <button class="btn btn--ghost btn--sm" id="dl-json">${icon('download')} JSON</button>
-            <button class="btn btn--ghost btn--sm" id="cp">${icon('copy')} Salin SMILES</button>
-            <button class="btn btn--ghost btn--sm" id="pr">${icon('print')} Cetak</button>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card__head"><span class="card__ic">${icon('external')}</span>
-            <div><div class="card__title">Periksa ulang di layanan resmi</div>
-            <div class="card__sub">SMILES sudah ikut di tautannya</div></div></div>
-          <div class="stack" style="gap:8px">
-            ${verificationLinks(parsed.canonical).map((l) => `
-              <a class="link-row" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">
-                ${icon('external')}<b>${esc(l.name)}</b><span>${esc(l.what)}</span></a>`).join('')}
-          </div>
-        </div>
-      </div>
-    </div>`;
-
-  // penampil 3D
-  if (mol3d && view3d) {
+  if (mol3d) {
     const cv = $('#v3d');
     if (cv) { S.viewer = createViewer(cv, { spin: true, labels: true }); S.viewer.setMolecule(mol3d); }
   }
-  $$('#out .seg [data-v]').forEach((b) => b.addEventListener('click', () => {
-    S.current.view3d = b.dataset.v === '3d';
-    renderResult();
-  }));
-  $$('#out .alert-btn').forEach((b) => b.addEventListener('click', () => {
-    S.current.hi = S.current.hi === b.dataset.alert ? null : b.dataset.alert;
-    S.current.view3d = false;
-    renderResult();
-    document.querySelector('#out .step')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }));
+
+  new SortableTable('#nn-table', {
+    caption: 'Nearest training compounds by structural similarity',
+    columns: [
+      { key: 'display', label: 'Compound', get: (r) => (r.named ? r.name : `zz ${r.id}`),
+        cell: (r) => (r.named
+          ? `<strong>${esc(r.name)}</strong>${r.status ? `<br><span class="fine">${esc(r.status)}</span>` : ''}`
+          : `<span class="mono" style="font-size:12px">${esc(r.id)}</span><br><span class="fine">unnamed</span>`) },
+      { key: 'similarity', label: 'Similarity', num: true, get: (r) => r.similarity, cell: (r) => n2(r.similarity) },
+      { key: 'pic50', label: 'Measured pIC₅₀', num: true, get: (r) => r.pic50, cell: (r) => n2(r.pic50) },
+    ],
+    rows: pred.neighbours.filter((n) => n.similarity > 0),
+    sort: { key: 'similarity', dir: -1 },
+    rowAttrs: (r) => (r.smiles ? `class="clickable" data-smiles="${esc(r.smiles)}"` : ''),
+  });
+
+  new SortableTable('#prop-table', {
+    caption: 'Every computed physicochemical property, with its unit',
+    columns: [
+      { key: 'label', label: 'Property', get: (r) => r.label },
+      { key: 'value', label: 'Value', num: true, get: (r) => r.value },
+      { key: 'unit', label: 'Unit', get: (r) => r.unit },
+    ],
+    rows: S.current.admet.properties,
+    sort: { key: 'label', dir: 1 },
+  });
+
+  wireAlertHighlight(parsed, dark);
+
   $('#dl-csv')?.addEventListener('click', exportCsv);
   $('#dl-json')?.addEventListener('click', exportJson);
   $('#pr')?.addEventListener('click', () => window.print());
-  $('#cp')?.addEventListener('click', async (e) => {
-    try {
-      await navigator.clipboard.writeText(parsed.canonical);
-      const t = e.currentTarget; const old = t.innerHTML;
-      t.innerHTML = `${icon('check')} Tersalin`;
-      setTimeout(() => { t.innerHTML = old; }, 1600);
-    } catch (_) { /* noop */ }
+  $('#cp')?.addEventListener('click', (e) => copyToButton(e, parsed.canonical));
+  $('#cp-legend')?.addEventListener('click', (e) => copyToButton(e, $('#fig-legend').textContent.replace(/\s+/g, ' ').trim()));
+}
+
+/**
+ * Pointing at an alert marks the atoms it matched, straight away; selecting it
+ * keeps the mark. Only the one <svg> is redrawn, so the page does not jump and
+ * the 3D viewer in panel B is never torn down.
+ */
+function wireAlertHighlight(parsed, dark) {
+  const host = $('#v2d');
+  const cap = $('#v2d-cap');
+  if (!host) return;
+  const paint = (key) => {
+    host.innerHTML = chem.drawSvg(parsed, {
+      width: 460, height: 340, dark,
+      highlightAtoms: key ? highlightFor(parsed, key) : [],
+    }) || '';
+  };
+  const buttons = $$('#out .alert-btn');
+  buttons.forEach((b) => {
+    const key = b.dataset.alert;
+    const show = () => { if (!S.current.highlight) paint(key); };
+    const clear = () => { if (!S.current.highlight) paint(null); };
+    b.addEventListener('pointerenter', show);
+    b.addEventListener('pointerleave', clear);
+    b.addEventListener('focus', show);
+    b.addEventListener('blur', clear);
+    b.addEventListener('click', () => {
+      S.current.highlight = S.current.highlight === key ? null : key;
+      paint(S.current.highlight);
+      buttons.forEach((o) => o.setAttribute('aria-pressed', String(o.dataset.alert === S.current.highlight)));
+      if (cap) {
+        cap.textContent = S.current.highlight
+          ? 'Marked atoms are the ones this pattern matched. Select it again to clear.'
+          : 'Point at an alert to mark the atoms it matched. Select it to keep the mark.';
+      }
+    });
   });
+}
+
+/** Copy some text, and say so on the button that was pressed. */
+async function copyToButton(e, text) {
+  const t = e.currentTarget;
+  try {
+    await navigator.clipboard.writeText(text);
+    const old = t.innerHTML;
+    t.textContent = 'Copied';
+    setTimeout(() => { t.innerHTML = old; }, 1600);
+  } catch (_) { /* clipboard blocked by the browser */ }
+}
+
+/**
+ * The figure legend, written the way a journal legend is written: what the
+ * figure shows, then each panel in turn, then the method and the n. Every
+ * number comes from the analysis that was just run, so the legend cannot drift
+ * out of step with the plate above it.
+ */
+function figureLegend({ parsed, pred, admet, tox, plant, mol3d, displayName, conf }) {
+  const name = displayName ? esc(displayName) : 'the submitted structure';
+  const nm = (x) => `<span class="num">${esc(formatIC50(x))}</span>`;
+  const q = (x) => `<span class="num">${x}</span>`;
+  const nearest = pred.neighbours?.find((n) => n.similarity > 0);
+  const species = plant?.record?.plants?.filter((p) => p.indonesia) || [];
+
+  const parts = [];
+  parts.push(`<b>Figure 1. Predicted SGLT2 affinity for ${name}.</b>`);
+  parts.push(`<b>(A)</b> Predicted IC<sub>50</sub> ${nm(pred.ic50nM)}, pIC<sub>50</sub> ${q(n2(pred.pic50))}
+    &plusmn; ${q(n2(pred.sd))}, shown against measured values for phlorizin and dapagliflozin on the same
+    scale. The interval ${nm(pred.ic50Low)} to ${nm(pred.ic50High)} is the error observed on held-out
+    compounds at this similarity, not a confidence interval from the fit. Nearest training compound
+    ${nearest ? `${nearest.named ? esc(nearest.name) : esc(nearest.id)} at Tanimoto ${q(n2(nearest.similarity))}` : 'none above zero similarity'},
+    placing the compound ${esc(conf.domainWord || (pred.confidence === 'high' ? 'inside the applicability domain' : pred.confidence === 'moderate' ? 'at the edge of the applicability domain' : 'outside the applicability domain'))}.`);
+  parts.push(`<b>(B)</b> ${mol3d
+    ? 'Lowest-energy conformer from ETKDG with MMFF94 optimisation; hydrogens omitted.'
+    : 'No precomputed conformer; the prediction uses 2D descriptors only.'}
+    Molecular weight ${q(n2(parsed.descriptors.mw, 1))} Da, ${q(parsed.descriptors.heavyAtoms)} heavy atoms,
+    ${q(parsed.descriptors.rings)} rings. InChIKey ${esc(parsed.inchikey || 'not computed')}.`);
+  parts.push(`<b>(C)</b> Lipinski rule of five, ${q(admet.lipinski.violations)} violation${admet.lipinski.violations === 1 ? '' : 's'};
+    ${q(admet.others.passed)} of ${q(admet.others.total)} further rule sets satisfied. Physicochemical values
+    computed with RDKit from published definitions, not from a trained ADMET model.`);
+  parts.push(`<b>(D)</b> ${tox.nAlerts
+    ? `${q(tox.nAlerts)} of ${q(ALERTS.length)} substructure alerts matched (${tox.alerts.slice(0, 3).map((a) => esc(a.name)).join(', ')}${tox.alerts.length > 3 ? ', and others' : ''}), marked on the flat skeleton.`
+    : `None of the ${q(ALERTS.length)} substructure alerts matched.`}`);
+  parts.push(`<b>(E)</b> ${species.length
+    ? `Reported from ${q(species.length)} Indonesian species, including <i>${esc(species[0].species)}</i>${species[1] ? ` and <i>${esc(species[1].species)}</i>` : ''}.`
+    : 'Not present in the local plant index, which is not evidence of absence from nature.'}`);
+  parts.push(`Model: multi-fingerprint support-vector regression on ${q(int(S.metrics?.dataset?.n_compounds ?? 1284))}
+    ChEMBL compounds, split by Bemis-Murcko scaffold; R<sup>2</sup> ${q(n2(S.metrics?.test_web?.R2 ?? 0.73))} and
+    RMSE ${q(n2(S.metrics?.test_web?.RMSE ?? 0.61))} log units on held-out scaffolds. Predictions are
+    computational and are not assay measurements.`);
+  return parts.join(' ');
 }
 
 function plantBlock(plant, parsed) {
   if (!plant) return '';
-  const st = STATUS_TEXT[plant.status] || STATUS_TEXT.not_in_index;
+  const st = STATUS_TEXT[plant.status];
   const rec = plant.record;
-  const ibfi = plant.ibfi;
-  const tone = st.tone === 'good' ? 'good' : st.tone === 'warning' ? 'warning' : st.tone === 'serious' ? 'serious' : 'brand';
-
-  if (!rec && !ibfi) {
-    return `<div class="pills" style="margin-bottom:12px">${pill(tone, st.label, 'info')}</div>
-      <p class="muted" style="margin:0">Kode identitas: <span class="mono">${esc(parsed.inchikey || '-')}</span></p>`;
+  const tone = st.tone === 'good' ? 'good' : st.tone === 'warn' ? 'warn' : st.tone === 'bad' ? 'bad' : '';
+  if (!rec) {
+    return `<div class="tags">${tag(tone, st.label)}</div>
+      <p class="fine" style="margin-top:10px">InChIKey <span class="mono">${esc(parsed.inchikey || '—')}</span></p>`;
   }
-
-  const livePlants = Array.isArray(ibfi?.plants) ? ibfi.plants : [];
-  const parts = [];
-
-  if (rec) {
-    const id = rec.plants.filter((p) => p.indonesia);
-    const luar = rec.plants.filter((p) => !p.indonesia);
-    parts.push(`
-      <div class="pills" style="margin-bottom:14px">
-        ${pill(tone, st.label, 'check')}
-        ${id.length ? pill('good', `${id.length} tumbuhan Indonesia`, 'leaf') : pill('warning', 'Bukan dari Indonesia', 'info')}
-        ${ibfi ? pill('brand', `IBFI #${ibfi.id}`, 'book') : ''}
+  const local = rec.plants.filter((p) => p.indonesia);
+  return `
+    <div class="tags" style="margin-bottom:16px">
+      ${tag(tone, st.label)}
+      ${local.length ? tag('good', `${local.length} Indonesian species`) : tag('', 'no Indonesian source recorded')}
+    </div>
+    <div class="cols-2" style="align-items:start">
+      <div>
+        <p class="lbl">Identified as</p>
+        <p style="font-size:20px;font-weight:650;letter-spacing:-.02em;margin:4px 0 2px">${esc(rec.compound)}</p>
+        <p class="fine" style="margin:0">${esc(rec.class || '')}</p>
       </div>
-      <div class="grid-2" style="gap:20px">
-        <div>
-          <div class="kpi__label">Dikenali sebagai</div>
-          <div style="font-size:20px;font-weight:780;margin:3px 0">${esc(rec.compound)}</div>
-          <div class="muted">${esc(rec.class || '')}</div>
-          ${ibfi ? `<div style="margin-top:10px"><a class="btn btn--ghost btn--sm" href="${esc(ibfi.url)}" target="_blank" rel="noopener noreferrer">${icon('external')} Lihat di IBFI (${int(ibfi.species_count)} spesies)</a></div>` : ''}
-        </div>
-        <div>
-          ${[...id, ...luar].map((p) => `
-            <div class="plant">
-              <span class="plant__ic" ${p.indonesia ? '' : 'style="background:var(--surface-2);color:var(--ink-3)"'}>${icon('leaf')}</span>
-              <span class="fact__body">
-                <span class="fact__t">${esc(p.local || p.species)}</span>
-                <span class="fact__d"><em>${esc(p.species)}</em>${p.part ? ` · ${esc(p.part)}` : ''}</span>
-              </span>
-              ${p.indonesia ? pill('good', 'Indonesia') : pill('', 'Luar negeri')}
-            </div>`).join('')}
-        </div>
-      </div>`);
-  } else if (ibfi) {
-    parts.push(`
-      <div class="pills" style="margin-bottom:14px">
-        ${pill(tone, st.label, 'check')}
-        ${pill('brand', `${int(livePlants.length || ibfi.species_count)} spesies tercatat`, 'leaf')}
-      </div>
-      <div class="grid-2" style="gap:20px">
-        <div>
-          <div class="kpi__label">Entri IBFI (#${esc(ibfi.id)})</div>
-          <div style="font-size:20px;font-weight:780;margin:3px 0">${esc(ibfi.name)}</div>
-          <div class="muted">${esc(ibfi.np_class || 'Senyawa bahan alam Indonesia')}</div>
-          <div style="margin-top:12px">
-            <a class="btn btn--ghost btn--sm" href="${esc(ibfi.url)}" target="_blank" rel="noopener noreferrer">${icon('external')} Buka halaman IBFI</a>
-          </div>
-        </div>
-        <div>
-          ${livePlants.length
-            ? `${livePlants.slice(0, 15).map((p) => `
-              <div class="plant">
-                <span class="plant__ic">${icon('leaf')}</span>
-                <span class="fact__body">
-                  <span class="fact__t"><em>${esc(p.species)}</em></span>
-                  <span class="fact__d">${[p.family, p.part, p.reference].filter(Boolean).map(esc).join(' · ') || 'Tercatat di IBFI'}</span>
-                </span>
-                ${pill('good', 'IBFI')}
-              </div>`).join('')}
-              ${livePlants.length > 15 ? `<p class="muted" style="margin:8px 0 0">Menampilkan 15 dari ${int(livePlants.length)} spesies tercatat di IBFI.</p>` : ''}`
-            : `<div class="note"><span class="note__ic">${icon('info')}</span><div>${ibfi.live_ok === false
-                ? 'Daftar spesies detail dari API IBFI sedang tidak dapat diakses; buka tautan IBFI di samping untuk melihat daftar lengkapnya.'
-                : 'Jalankan backend Python untuk menarik daftar spesies langsung dari IBFI, atau klik tautan di samping.'}</div></div>`}
-        </div>
-      </div>`);
-  }
-
-  return parts.join('');
+      <dl class="deflist">
+        ${rec.plants.map((p) => `
+          <div>
+            <dt>${esc(p.local || p.species)}</dt>
+            <dd><span class="sp">${esc(p.species)}</span>${p.part ? `<span class="u">${esc(p.part.toLowerCase())}</span>` : ''}${p.indonesia ? tag('good', 'Indonesia') : tag('', 'elsewhere')}</dd>
+          </div>`).join('')}
+      </dl>
+    </div>`;
 }
 
-/* ---------------------------------------------------------------- ekspor */
+/* ───────────────────────────────────────────────────────────── export */
 
 function record() {
-  const { parsed, pred, comparisons, engine, admet, tox, plant } = S.current;
+  const { parsed, pred, admet, tox, plant } = S.current;
   const d = parsed.descriptors;
-  const compMap = Object.fromEntries((comparisons || []).map((c) => [c.key, c.pic50]));
   return {
-    smiles_masukan: parsed.input, smiles_terstandar: parsed.canonical, inchikey: parsed.inchikey,
-    mesin_prediksi: engine || 'browser-wasm',
-    pIC50_prediksi: +pred.pic50.toFixed(3), IC50_prediksi_nM: +pred.ic50nM.toFixed(2),
-    IC50_rentang_bawah_nM: +pred.ic50Low.toFixed(2), IC50_rentang_atas_nM: +pred.ic50High.toFixed(2),
-    pIC50_SVR_Tanimoto: compMap.svr_tanimoto ?? '',
-    pIC50_Random_Forest: compMap.random_forest ?? '',
-    pIC50_XGBoost: compMap.xgboost ?? '',
-    pIC50_LightGBM: compMap.lightgbm ?? '',
-    kelas_kekuatan: pred.potencyClass.label,
-    kemiripan_ke_data_latih: +pred.similarity.toFixed(3), kepercayaan: pred.confidence,
-    senyawa_terdekat: pred.nearest?.label ?? '', model: engine === 'project-sglt2-python' ? 'Project-SGLT2 Multi-FP MinMax-SVR (count + chirality)' : S.model.label,
-    MW: +d.mw.toFixed(2), WLOGP: +d.logp.toFixed(2), TPSA: +d.tpsa.toFixed(2),
-    HBD: d.lipinskiHbd, HBA: d.lipinskiHba, ikatan_berotasi: d.rotb, cincin: d.rings,
-    fraksi_Csp3: +d.fractionCsp3.toFixed(3),
-    aturan_lolos: `${admet.rulesSummary.pass}/${admet.rulesSummary.total}`,
-    lipinski: admet.rules[0].pass ? 'lolos' : 'belum lolos',
-    penyerapan_usus: admet.absorption.level, menembus_otak: admet.bbb.level,
-    logS: admet.solubility.logS, skor_ketersediaan_hayati: admet.bioavailability.value,
-    jumlah_tanda_bahaya: tox?.nAlerts ?? 0,
-    tanda_bahaya: tox?.alerts.map((a) => a.name).join(' | ') ?? '',
-    risiko_jantung_hERG: tox?.herg.flagged ? 'perlu dicek' : 'aman',
-    status_tumbuhan: STATUS_TEXT[plant?.status ?? 'no_key'].label,
-    tumbuhan_indonesia: plant?.record?.plants.filter((p) => p.indonesia).map((p) => `${p.local} (${p.species})`).join(' | ')
-      || plant?.ibfi?.plants?.slice(0, 10).map((p) => p.species).join(' | ')
-      || '',
-    tanggal: new Date().toISOString(),
+    input_smiles: parsed.input, canonical_smiles: parsed.canonical, inchikey: parsed.inchikey,
+    predicted_pIC50: +pred.pic50.toFixed(3), predicted_IC50_nM: +pred.ic50nM.toFixed(2),
+    IC50_interval_low_nM: +pred.ic50Low.toFixed(2), IC50_interval_high_nM: +pred.ic50High.toFixed(2),
+    potency_class: pred.potencyClass.label,
+    nearest_similarity: +pred.similarity.toFixed(3), confidence: pred.confidence,
+    nearest_compound: pred.nearest?.display ?? '', model: S.model.label,
+    MW_Da: +d.mw.toFixed(2), WLOGP: +d.logp.toFixed(2), TPSA_A2: +d.tpsa.toFixed(2),
+    HBD: d.lipinskiHbd, HBA: d.lipinskiHba, rotatable_bonds: d.rotb, rings: d.rings,
+    lipinski_violations: admet.lipinski.violations,
+    lipinski_pass: admet.lipinski.pass ? 'yes' : 'no',
+    other_rule_sets_passed: `${admet.others.passed}/${admet.others.total}`,
+    gi_absorption: admet.absorption.level, brain_penetration: admet.bbb.level,
+    logS: admet.solubility.logS, bioavailability_score: admet.bioavailability.value,
+    structural_alerts: tox?.nAlerts ?? 0,
+    structural_alert_names: tox?.alerts.map((a) => a.name).join(' | ') ?? '',
+    herg_screen: tox?.herg.flagged ? 'fired' : 'clear',
+    plant_source_status: STATUS_TEXT[plant?.status ?? 'no_key'].label,
+    indonesian_sources: plant?.record?.plants.filter((p) => p.indonesia).map((p) => `${p.local} (${p.species})`).join(' | ') ?? '',
+    generated: new Date().toISOString(),
   };
 }
 
 function exportCsv() {
   const r = record(); const k = Object.keys(r);
-  download(`biomolex_${today()}.csv`,
+  download(`biomolex-${today()}.csv`,
     `${k.join(',')}\n${k.map((x) => { const v = String(r[x] ?? ''); return /[",;\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }).join(',')}`);
 }
 
 function exportJson() {
-  const { pred, comparisons, consensus, engine, admet, tox, plant } = S.current;
-  download(`biomolex_${today()}.json`, JSON.stringify({
-    ringkasan: record(), detail: { mesin: engine, prediksi: pred, pembanding: comparisons, konsensus: consensus, admet, toksisitas: tox, tumbuhan: plant },
-    catatan: 'Hasil komputasi BioMoleX. ADMET dan tanda bahaya berbasis aturan; verifikasi di SwissADME / ProTox / ADMETlab.',
+  const { pred, admet, tox, plant } = S.current;
+  download(`biomolex-${today()}.json`, JSON.stringify({
+    summary: record(), detail: { prediction: pred, admet, alerts: tox, plantSource: plant },
+    note: 'Computed by BioMoleX. ADMET and structural alerts are rule-based; verify in SwissADME and ProTox.',
   }, null, 2), 'application/json');
 }
 
-/* ------------------------------------------------------------------ batch */
+/* ─────────────────────────────────────────────────────────────── batch */
 
-function loadBatchTemplate() {
+function loadSample() {
   setMode('batch');
-  $('#btext').value = BATCH_SAMPLE.map(([n, s]) => `${s},${n}`).join('\n');
+  $('#btext').value = SAMPLE.map(([n, s]) => `${s},${n}`).join('\n');
   $('#file').value = '';
   runBatch();
 }
 
 async function runBatch() {
+  if (!S.model) { S.pending = runBatch; return; }
   const file = $('#file').files?.[0];
   let items = [];
   if (file) {
     const rows = parseCsv(await file.text());
-    const key = (r, names) => Object.keys(r).find((c) => names.includes(c.toLowerCase().trim()));
+    const find = (r, names) => Object.keys(r).find((c) => names.includes(c.toLowerCase().trim()));
     if (rows.length) {
-      const sc = key(rows[0], ['smiles', 'canonical_smiles', 'smiles_std', 'struktur']);
-      const ic = key(rows[0], ['id', 'identifier', 'no', 'compound_id']);
-      const nc = key(rows[0], ['name', 'nama', 'compound', 'compound_name']);
+      const sc = find(rows[0], ['smiles', 'canonical_smiles', 'smiles_std', 'structure']);
+      const ic = find(rows[0], ['id', 'identifier', 'no', 'compound_id']);
+      const nc = find(rows[0], ['name', 'compound', 'compound_name']);
       if (!sc) {
-        $('#out').innerHTML = `<div class="card"><div class="note note--warn"><span class="note__ic">${icon('alert')}</span>
-          <div>Kolom <span class="mono">smiles</span> tidak ditemukan. Kolom yang terbaca:
+        $('#out').innerHTML = `<div class="card"><div class="callout callout--accent">${icon('alert')}<div>
+          No <span class="mono">smiles</span> column found. Columns read:
           ${Object.keys(rows[0]).map((c) => `<span class="mono">${esc(c)}</span>`).join(', ')}</div></div></div>`;
         return;
       }
-      items = rows.map((r, i) => ({ id: ic ? r[ic] : `#${i + 1}`, name: nc ? r[nc] : '', smiles: r[sc] }));
+      items = rows.map((r, i) => ({ id: ic ? r[ic] : `${i + 1}`, name: nc ? r[nc] : '', smiles: r[sc] }));
     }
   } else {
     const txt = $('#btext').value.trim();
     if (!txt) {
-      $('#out').innerHTML = `<div class="card"><div class="note note--warn"><span class="note__ic">${icon('alert')}</span>
-        <div>Belum ada masukan. Unggah CSV atau tempel daftar SMILES.</div></div></div>`;
+      $('#out').innerHTML = `<div class="card"><div class="callout callout--accent">${icon('alert')}<div>
+        Nothing to run. Upload a CSV or paste SMILES strings.</div></div></div>`;
       return;
     }
     items = txt.split('\n').map((l, i) => {
       const p = l.split(/[,;\t]/).map((x) => x.trim());
-      return { id: `#${i + 1}`, name: p[1] || '', smiles: p[0] };
+      return { id: `${i + 1}`, name: p[1] || '', smiles: p[0] };
     }).filter((x) => x.smiles);
   }
   if (!items.length) return;
-  const MAX = 2000; const capped = items.length > MAX;
+  const MAX = 2000;
+  const capped = items.length > MAX;
   if (capped) items = items.slice(0, MAX);
 
   $('#bprog').hidden = false;
-  let apiResults = null;
-  if (S.backend.available) {
-    $('#bbar').style.width = '20%';
-    $('#bstat').textContent = `Mengirim ${items.length} senyawa ke backend Project-SGLT2…`;
-    try {
-      const resp = await predictBatchViaApi(items);
-      if (Array.isArray(resp.results) && resp.results.length === items.length) {
-        apiResults = resp.results;
-      }
-    } catch (err) {
-      console.warn('Batch API gagal, beralih ke model browser:', err);
-    }
-  }
-
   const out = [];
   for (let i = 0; i < items.length; i += 1) {
-    out.push(analyseOne(items[i], apiResults ? apiResults[i] : null));
+    out.push(analyseOne(items[i]));
     if (i % 10 === 0 || i === items.length - 1) {
       $('#bbar').style.width = `${((i + 1) / items.length) * 100}%`;
-      $('#bstat').textContent = `Memproses ${i + 1} dari ${items.length}…`;
+      $('#bstat').textContent = `${i + 1} of ${items.length}`;
       await new Promise((r) => setTimeout(r, 0));
     }
   }
-  const engineNote = apiResults ? ' (mesin Project-SGLT2)' : '';
-  $('#bstat').textContent = `Selesai${engineNote}: ${out.filter((r) => r.ok).length} berhasil, ${out.filter((r) => !r.ok).length} gagal.`;
+  $('#bstat').textContent = `${out.filter((r) => r.ok).length} parsed, ${out.filter((r) => !r.ok).length} failed`;
   S.batch = out;
   renderBatch(capped ? MAX : null);
 }
 
-function analyseOne({ id, name, smiles }, apiRow = null) {
+function analyseOne({ id, name, smiles }) {
   const parsed = chem.readSmiles(smiles);
   if (!parsed.ok) return { ok: false, id, name, smiles, error: parsed.error };
   try {
-    const useApi = apiRow && apiRow.ok && apiRow.prediction;
-    const pred = useApi ? apiRow.prediction : S.model.predict(parsed.fp);
-    const comp = useApi ? (apiRow.comparisons || {}) : {};
+    const pred = S.model.predict(parsed.fp);
     const admet = computeAdmet(parsed);
     const tox = computeTox(parsed);
     const plant = S.plants ? S.plants.lookup(parsed.inchikey) : null;
     const d = parsed.descriptors;
     return {
       ok: true, id, name, smiles, canonical: parsed.canonical, inchikey: parsed.inchikey,
-      engine: useApi ? 'project-sglt2-python' : 'browser-wasm',
       pic50: pred.pic50, ic50nM: pred.ic50nM, similarity: pred.similarity,
-      confidence: pred.confidence, nearest: pred.nearest?.label ?? '', potency: pred.potencyClass.label,
-      svrTanimoto: comp.svr_tanimoto ?? null, rfPic50: comp.random_forest ?? null,
-      xgbPic50: comp.xgboost ?? null, lgbPic50: comp.lightgbm ?? null,
+      confidence: pred.confidence, nearest: pred.nearest?.display ?? '',
+      potency: pred.potencyClass.label,
       mw: d.mw, logp: d.logp, tpsa: d.tpsa, hbd: d.lipinskiHbd, hba: d.lipinskiHba, rotb: d.rotb,
-      lipinski: admet.rules[0].pass, rulesPass: admet.rulesSummary.pass,
-      absorption: admet.absorption.level, bbb: admet.bbb.level, logS: admet.solubility.logS,
-      nAlerts: tox?.nAlerts ?? 0, alerts: tox?.alerts.map((a) => a.name).join(' | ') ?? '',
-      herg: tox?.herg.flagged ? 'perlu dicek' : 'aman',
-      plantStatus: plant ? STATUS_TEXT[plant.status].label : '-',
-      plantsId: plant?.record?.plants.filter((p) => p.indonesia).map((p) => p.local || p.species).join(' | ')
-        || plant?.ibfi?.name || '',
+      lipinski: admet.lipinski.pass, lipViol: admet.lipinski.violations,
+      otherRules: admet.others.passed, absorption: admet.absorption.level, bbb: admet.bbb.level,
+      logS: admet.solubility.logS, nAlerts: tox?.nAlerts ?? 0,
+      alerts: tox?.alerts.map((a) => a.name).join(' | ') ?? '',
+      herg: tox?.herg.flagged ? 'fired' : 'clear',
+      plantStatus: plant ? STATUS_TEXT[plant.status].label : '—',
+      plantsId: plant?.record?.plants.filter((p) => p.indonesia).map((p) => p.local || p.species).join(' | ') ?? '',
     };
   } finally { chem.release(parsed); }
 }
 
-const BCOLS = [
-  { key: 'id', label: 'ID', get: (r) => r.id },
-  { key: 'name', label: 'Nama', get: (r) => r.name },
-  { key: 'canonical', label: 'SMILES', get: (r) => r.canonical ?? r.smiles },
-  { key: 'inchikey', label: 'InChIKey', get: (r) => r.inchikey ?? '' },
-  { key: 'pic50', label: 'pIC50', get: (r) => (r.ok ? r.pic50.toFixed(3) : ''), num: true },
-  { key: 'ic50nM', label: 'IC50 (nM)', get: (r) => (r.ok ? r.ic50nM.toFixed(2) : ''), num: true },
-  { key: 'potency', label: 'Kelas kekuatan', get: (r) => r.potency ?? '' },
-  { key: 'similarity', label: 'Kemiripan', get: (r) => (r.ok ? r.similarity.toFixed(3) : ''), num: true },
-  { key: 'confidence', label: 'Kepercayaan', get: (r) => r.confidence ?? '' },
-  { key: 'nearest', label: 'Senyawa terdekat', get: (r) => r.nearest ?? '' },
-  { key: 'svrTanimoto', label: 'pIC50 SVR-Tanimoto', get: (r) => (Number.isFinite(r.svrTanimoto) ? r.svrTanimoto.toFixed(3) : ''), num: true },
-  { key: 'rfPic50', label: 'pIC50 Random Forest', get: (r) => (Number.isFinite(r.rfPic50) ? r.rfPic50.toFixed(3) : ''), num: true },
-  { key: 'xgbPic50', label: 'pIC50 XGBoost', get: (r) => (Number.isFinite(r.xgbPic50) ? r.xgbPic50.toFixed(3) : ''), num: true },
-  { key: 'lgbPic50', label: 'pIC50 LightGBM', get: (r) => (Number.isFinite(r.lgbPic50) ? r.lgbPic50.toFixed(3) : ''), num: true },
-  { key: 'mw', label: 'MW', get: (r) => (r.ok ? r.mw.toFixed(2) : ''), num: true },
-  { key: 'logp', label: 'WLOGP', get: (r) => (r.ok ? r.logp.toFixed(2) : ''), num: true },
-  { key: 'tpsa', label: 'TPSA', get: (r) => (r.ok ? r.tpsa.toFixed(2) : ''), num: true },
-  { key: 'hbd', label: 'HBD', get: (r) => r.hbd ?? '', num: true },
-  { key: 'hba', label: 'HBA', get: (r) => r.hba ?? '', num: true },
-  { key: 'rotb', label: 'Ikatan berotasi', get: (r) => r.rotb ?? '', num: true },
-  { key: 'rulesPass', label: 'Aturan lolos', get: (r) => (r.ok ? `${r.rulesPass}/6` : '') },
-  { key: 'lipinski', label: 'Lipinski', get: (r) => (r.ok ? (r.lipinski ? 'lolos' : 'belum') : '') },
-  { key: 'absorption', label: 'Penyerapan usus', get: (r) => r.absorption ?? '' },
-  { key: 'bbb', label: 'Menembus otak', get: (r) => r.bbb ?? '' },
-  { key: 'logS', label: 'log S', get: (r) => r.logS ?? '', num: true },
-  { key: 'nAlerts', label: 'Jumlah tanda bahaya', get: (r) => r.nAlerts ?? '', num: true },
-  { key: 'alerts', label: 'Tanda bahaya', get: (r) => r.alerts ?? '' },
-  { key: 'herg', label: 'Risiko jantung', get: (r) => r.herg ?? '' },
-  { key: 'plantStatus', label: 'Status tumbuhan', get: (r) => r.plantStatus ?? '' },
-  { key: 'plantsId', label: 'Tumbuhan Indonesia', get: (r) => r.plantsId ?? '' },
-  { key: 'status', label: 'Status', get: (r) => (r.ok ? 'berhasil' : `gagal: ${r.error}`) },
+const BATCH_EXPORT = [
+  { key: 'id', label: 'id', get: (r) => r.id },
+  { key: 'name', label: 'name', get: (r) => r.name },
+  { key: 'canonical', label: 'canonical_smiles', get: (r) => r.canonical ?? r.smiles },
+  { key: 'inchikey', label: 'inchikey', get: (r) => r.inchikey ?? '' },
+  { key: 'pic50', label: 'predicted_pIC50', get: (r) => (r.ok ? r.pic50.toFixed(3) : '') },
+  { key: 'ic50', drop: 2, label: 'predicted_IC50_nM', get: (r) => (r.ok ? r.ic50nM.toFixed(2) : '') },
+  { key: 'potency', label: 'potency_class', get: (r) => r.potency ?? '' },
+  { key: 'similarity', label: 'nearest_similarity', get: (r) => (r.ok ? r.similarity.toFixed(3) : '') },
+  { key: 'confidence', label: 'confidence', get: (r) => r.confidence ?? '' },
+  { key: 'nearest', label: 'nearest_compound', get: (r) => r.nearest ?? '' },
+  { key: 'mw', drop: 3, label: 'MW_Da', get: (r) => (r.ok ? r.mw.toFixed(2) : '') },
+  { key: 'logp', label: 'WLOGP', get: (r) => (r.ok ? r.logp.toFixed(2) : '') },
+  { key: 'tpsa', label: 'TPSA_A2', get: (r) => (r.ok ? r.tpsa.toFixed(2) : '') },
+  { key: 'hbd', label: 'HBD', get: (r) => r.hbd ?? '' },
+  { key: 'hba', label: 'HBA', get: (r) => r.hba ?? '' },
+  { key: 'rotb', label: 'rotatable_bonds', get: (r) => r.rotb ?? '' },
+  { key: 'lipViol', drop: 3, label: 'lipinski_violations', get: (r) => r.lipViol ?? '' },
+  { key: 'otherRules', label: 'other_rule_sets_passed', get: (r) => (r.ok ? `${r.otherRules}/5` : '') },
+  { key: 'absorption', label: 'gi_absorption', get: (r) => r.absorption ?? '' },
+  { key: 'bbb', label: 'brain_penetration', get: (r) => r.bbb ?? '' },
+  { key: 'logS', label: 'logS', get: (r) => r.logS ?? '' },
+  { key: 'nAlerts', label: 'structural_alerts', get: (r) => r.nAlerts ?? '' },
+  { key: 'alerts', drop: 2, label: 'structural_alert_names', get: (r) => r.alerts ?? '' },
+  { key: 'herg', label: 'herg_screen', get: (r) => r.herg ?? '' },
+  { key: 'plantsId', drop: 2, label: 'indonesian_sources', get: (r) => r.plantsId ?? '' },
+  { key: 'status', label: 'status', get: (r) => (r.ok ? 'ok' : `failed: ${r.error}`) },
 ];
 
 function renderBatch(capped) {
@@ -1052,248 +1340,223 @@ function renderBatch(capped) {
   const ok = rows.filter((r) => r.ok);
   const fail = rows.filter((r) => !r.ok);
   const hits = ok.filter((r) => r.pic50 >= 7);
-  const show = ['id', 'name', 'pic50', 'ic50nM', 'similarity', 'confidence', 'mw', 'rulesPass', 'nAlerts', 'plantsId', 'status'];
-  const cols = BCOLS.filter((c) => show.includes(c.key));
-  const { key, dir } = S.batchSort;
-  const sorted = [...rows].sort((a, b) => {
-    if (a.ok !== b.ok) return a.ok ? -1 : 1;
-    const va = a[key]; const vb = b[key];
-    if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir;
-    return String(va ?? '').localeCompare(String(vb ?? ''), 'id') * dir;
-  });
 
   $('#out').innerHTML = `
-    <div class="card">
-      <div class="card__head"><span class="card__ic">${icon('layers')}</span>
-        <div><div class="card__title">Ringkasan</div>
-        <div class="card__sub">${capped ? `dibatasi ${int(capped)} senyawa pertama` : `${int(rows.length)} senyawa diproses`}</div></div></div>
-      <div class="kpi-row">
-        <div><div class="kpi__label">Diproses</div><div class="kpi__value">${int(rows.length)}</div><div class="kpi__sub">${int(fail.length)} gagal dibaca</div></div>
-        <div><div class="kpi__label">Kuat (pIC₅₀ ≥ 7)</div><div class="kpi__value" style="color:var(--good)">${int(hits.length)}</div><div class="kpi__sub">IC₅₀ ≤ 100 nM</div></div>
-        <div><div class="kpi__label">Bisa dipercaya</div><div class="kpi__value">${int(hits.filter((r) => r.confidence !== 'rendah').length)}</div><div class="kpi__sub">kemiripan ≥ 0,3</div></div>
-        <div><div class="kpi__label">Lolos Lipinski</div><div class="kpi__value">${int(ok.filter((r) => r.lipinski).length)}</div><div class="kpi__sub">dari ${int(ok.length)} valid</div></div>
-        <div><div class="kpi__label">Tanpa tanda bahaya</div><div class="kpi__value">${int(ok.filter((r) => r.nAlerts === 0).length)}</div><div class="kpi__sub">dari ${int(ok.length)} valid</div></div>
+    <section class="card" style="margin-bottom:20px">
+      <div class="panel__h"><h2 class="panel__t">Batch summary</h2>
+        <span class="fine">${capped ? `first ${int(capped)} rows` : `${int(rows.length)} rows`}</span></div>
+      <div class="readout-row" style="gap:36px">
+        <div><div class="ro__k">Parsed</div><div class="ro__v ro__v--sm">${int(ok.length)}</div><div class="ro__s">${int(fail.length)} failed</div></div>
+        <div><div class="ro__k">pIC₅₀ ≥ 7</div><div class="ro__v ro__v--sm" style="color:var(--ink)">${int(hits.length)}</div><div class="ro__s">IC₅₀ ≤ 100 nM</div></div>
+        <div><div class="ro__k">In domain</div><div class="ro__v ro__v--sm">${int(hits.filter((r) => r.confidence !== 'low').length)}</div><div class="ro__s">of those hits</div></div>
+        <div><div class="ro__k">Passes Lipinski</div><div class="ro__v ro__v--sm">${int(ok.filter((r) => r.lipinski).length)}</div><div class="ro__s">of ${int(ok.length)}</div></div>
+        <div><div class="ro__k">No alerts</div><div class="ro__v ro__v--sm">${int(ok.filter((r) => r.nAlerts === 0).length)}</div><div class="ro__s">of ${int(ok.length)}</div></div>
       </div>
-      ${ok.length > 2 ? `<div style="margin-top:18px">${C.histogram({
+      ${ok.length > 2 ? `<div style="margin-top:22px">${C.histogram({
         values: ok.map((r) => r.pic50), bins: Math.min(22, Math.max(6, Math.round(ok.length / 2))),
-        width: 700, height: 180, xLabel: 'pIC₅₀ prediksi',
-        thresholds: [{ value: 7, label: 'Ambang kandidat pIC₅₀ = 7', tone: 'good' }],
+        width: cw(700), height: 180, xLabel: 'predicted pIC₅₀',
+        marks: S.anchors.map((a) => ({ value: a.pic50, label: a.label, short: a.label.slice(0, 4).toUpperCase() })),
       })}</div>` : ''}
-      <div class="btn-row" style="margin-top:16px">
-        <button class="btn btn--sm" id="b-csv">${icon('download')} Unduh CSV lengkap (${BCOLS.length} kolom)</button>
-        <button class="btn btn--ghost btn--sm" id="b-json">${icon('download')} JSON</button>
+      <div class="btn-row" style="margin-top:18px">
+        <button class="btn btn--sm" id="b-csv">Download CSV · ${BATCH_EXPORT.length} columns</button>
+        <button class="btn btn--ghost btn--sm" id="b-json">JSON</button>
       </div>
-    </div>
+    </section>
 
-    ${fail.length ? `<div class="card" style="margin-top:18px">
-      <div class="card__head"><span class="card__ic" style="color:var(--warning)">${icon('alert')}</span>
-      <div><div class="card__title">Gagal diproses</div><div class="card__sub">ditampilkan terpisah agar tidak tercampur hasil prediksi</div></div></div>
-      <div class="t-wrap" style="max-height:220px"><table>
-        <thead><tr><th>ID</th><th>Masukan</th><th>Penyebab</th></tr></thead>
-        <tbody>${fail.map((r) => `<tr><td>${esc(r.id)}</td><td class="mono" style="font-size:12px">${esc(r.smiles)}</td>
-          <td style="color:var(--warning)">${esc(r.error)}</td></tr>`).join('')}</tbody>
-      </table></div></div>` : ''}
+    ${fail.length ? `<section class="card" style="margin-bottom:20px">
+      <div class="panel__h"><h2 class="panel__t">Could not be parsed</h2>
+        <span class="fine">listed separately so they are never counted as inactive</span></div>
+      <div id="fail-table"></div></section>` : ''}
 
-    <div class="card card--pad0" style="margin-top:18px">
-      <div style="padding:20px 22px 12px"><div class="card__head" style="margin:0">
-        <span class="card__ic">${icon('grid')}</span>
-        <div><div class="card__title">Tabel hasil</div>
-        <div class="card__sub">klik judul kolom untuk mengurutkan · unduhan memuat ${BCOLS.length} kolom</div></div></div></div>
-      <div class="t-wrap" style="max-height:64vh"><table>
-        <thead><tr>${cols.map((c) => `<th class="srt ${c.num ? 'num' : ''}" data-s="${c.key}">${esc(c.label)}${key === c.key ? (dir > 0 ? ' ↑' : ' ↓') : ''}</th>`).join('')}</tr></thead>
-        <tbody>${sorted.map((r) => brow(r, cols)).join('')}</tbody>
-      </table></div>
-    </div>`;
+    <section class="card">
+      <div style="padding:22px 26px 14px">
+        <div class="panel__h" style="margin:0"><h2 class="panel__t">Results</h2>
+          <span class="fine">any column sorts · the download carries all ${BATCH_EXPORT.length} columns</span></div>
+      </div>
+      <div id="batch-table"></div>
+    </section>`;
 
-  $$('#out th[data-s]').forEach((th) => th.addEventListener('click', () => {
-    const k = th.dataset.s;
-    S.batchSort = { key: k, dir: S.batchSort.key === k ? -S.batchSort.dir : -1 };
-    renderBatch(capped);
-  }));
-  $('#b-csv').addEventListener('click', () => download(`biomolex_batch_${today()}.csv`, toCsv(S.batch, BCOLS)));
-  $('#b-json').addEventListener('click', () => download(`biomolex_batch_${today()}.json`,
-    JSON.stringify({ model: S.model.label, tanggal: new Date().toISOString(), hasil: S.batch }, null, 2), 'application/json'));
-}
-
-function brow(r, cols) {
-  if (!r.ok) {
-    return `<tr style="opacity:.6">${cols.map((c) => {
-      if (c.key === 'id') return `<td>${esc(r.id)}</td>`;
-      if (c.key === 'name') return `<td>${esc(r.name || '-')}</td>`;
-      if (c.key === 'status') return `<td style="color:var(--warning)">gagal: ${esc(r.error)}</td>`;
-      return `<td class="${c.num ? 'num' : ''}">–</td>`;
-    }).join('')}</tr>`;
+  if (fail.length) {
+    new SortableTable('#fail-table', {
+      columns: [
+        { key: 'id', label: 'id', get: (r) => r.id },
+        { key: 'smiles', label: 'input', get: (r) => r.smiles, cell: (r) => `<span class="mono" style="font-size:11.5px">${esc(r.smiles)}</span>` },
+        { key: 'error', label: 'reason', get: (r) => r.error, cell: (r) => `<span style="color:var(--accent)">${esc(r.error)}</span>` },
+      ],
+      rows: fail,
+      sort: { key: 'id', dir: 1 },
+    });
   }
-  const tone = r.confidence === 'tinggi' ? 'good' : r.confidence === 'sedang' ? 'warning' : 'serious';
-  return `<tr title="${esc(T.rowSummary(r))}" style="cursor:pointer" data-analyse="${esc(r.canonical)}">${cols.map((c) => {
-    switch (c.key) {
-      case 'pic50': return `<td class="num" style="font-weight:750;color:${r.pic50 >= 7 ? 'var(--good)' : 'inherit'}">${nf(r.pic50)}</td>`;
-      case 'ic50nM': return `<td class="num">${esc(formatIC50(r.ic50nM))}</td>`;
-      case 'similarity': return `<td class="num">${nf(r.similarity)}</td>`;
-      case 'confidence': return `<td>${pill(tone, r.confidence)}</td>`;
-      case 'rulesPass': return `<td class="num">${r.rulesPass}/6</td>`;
-      case 'nAlerts': return `<td class="num" style="color:${r.nAlerts ? 'var(--warning)' : 'var(--good)'}">${r.nAlerts}</td>`;
-      case 'plantsId': return `<td>${r.plantsId ? esc(r.plantsId) : '<span style="color:var(--ink-3)">—</span>'}</td>`;
-      case 'status': return `<td style="color:var(--good)">berhasil</td>`;
-      case 'name': return `<td>${esc(r.name || '-')}</td>`;
-      default: { const v = c.get(r); return `<td class="${c.num ? 'num' : ''}">${esc(String(v).length > 30 ? `${String(v).slice(0, 30)}…` : v)}</td>`; }
-    }
-  }).join('')}</tr>`;
+
+  new SortableTable('#batch-table', {
+    columns: [
+      { key: 'id', label: 'id', get: (r) => r.id },
+      { key: 'name', label: 'name', get: (r) => r.name || '', cell: (r) => esc(r.name || '—') },
+      { key: 'pic50', label: 'pIC₅₀', num: true, get: (r) => (r.ok ? r.pic50 : null),
+        cell: (r) => (r.ok ? `<strong style="color:${r.pic50 >= 7 ? 'var(--ink)' : 'inherit'}">${n2(r.pic50)}</strong>` : '—') },
+      { key: 'ic50', drop: 2, label: 'IC₅₀', num: true, get: (r) => (r.ok ? r.ic50nM : null), cell: (r) => (r.ok ? formatIC50(r.ic50nM) : '—') },
+      { key: 'similarity', label: 'Similarity', num: true, get: (r) => (r.ok ? r.similarity : null), cell: (r) => (r.ok ? n2(r.similarity) : '—') },
+      { key: 'confidence', label: 'Domain', get: (r) => r.confidence || '',
+        cell: (r) => (r.ok ? tag(r.confidence === 'high' ? 'good' : r.confidence === 'moderate' ? 'warn' : 'bad', r.confidence) : '—') },
+      { key: 'mw', drop: 3, label: 'MW', num: true, get: (r) => (r.ok ? r.mw : null), cell: (r) => (r.ok ? n2(r.mw, 1) : '—') },
+      { key: 'lipViol', drop: 3, label: 'Lipinski viol.', num: true, get: (r) => (r.ok ? r.lipViol : null), cell: (r) => (r.ok ? r.lipViol : '—') },
+      { key: 'nAlerts', label: 'Alerts', num: true, get: (r) => (r.ok ? r.nAlerts : null),
+        cell: (r) => (r.ok ? `<span style="color:${r.nAlerts ? 'var(--accent)' : 'var(--ink)'}">${r.nAlerts}</span>` : '—') },
+      { key: 'plantsId', drop: 2, label: 'Indonesian source', get: (r) => r.plantsId || '', cell: (r) => (r.plantsId ? esc(r.plantsId) : '<span class="fine">—</span>') },
+    ],
+    rows: S.batch,
+    sort: { key: 'pic50', dir: -1 },
+    rowAttrs: (r) => (r.ok ? `class="clickable" data-smiles="${esc(r.canonical)}" title="${esc(T.rowSummary(r))}"` : 'style="opacity:.55"'),
+  });
+
+  $('#b-csv').addEventListener('click', () => download(`biomolex-batch-${today()}.csv`, toCsv(S.batch, BATCH_EXPORT)));
+  $('#b-json').addEventListener('click', () => download(`biomolex-batch-${today()}.json`,
+    JSON.stringify({ model: S.model?.label, generated: new Date().toISOString(), results: S.batch }, null, 2), 'application/json'));
 }
 
-/* =============================================================== JELAJAH */
+/* ═════════════════════════════════════════════════════ SCREENING ═════ */
 
 const SCREEN_FALLBACK = {
-  summary: { n_screened: 243330, n_total: 738793, n_new: 243313, n_pic50_ge7: 277, n_pic50_ge7_conf: 256,
-    already_known: 17, confidence: { tinggi: 843, sedang: 20355, rendah: 222132 } },
+  summary: {
+    n_total: 738793, n_screened: 243330, n_pic50_ge7: 277, n_pic50_ge7_conf: 256, already_known: 17,
+    confidence: { high: 843, moderate: 20355, low: 222132 },
+  },
   candidates: [
-    { id: 'CNP0568679.1', name: 'Turunan tiofenil glukosida', pic50: 7.93, ic50: 11.8, sim: 0.47, conf: 'sedang', org: 'Eclipta prostrata' },
-    { id: 'CNP0233692.1', name: 'Glikosida fenolik termetoksilasi', pic50: 7.89, ic50: 12.8, sim: 0.56, conf: 'tinggi', org: 'Aaptos aaptos | Alseodaphne corneri' },
-    { id: 'CNP0145876.1', name: '(tanpa nama di COCONUT)', pic50: 7.79, ic50: 16.1, sim: 0.49, conf: 'sedang', org: 'Hibiscus cannabinus' },
-    { id: 'CNP0323584.1', name: "Stilbostemin B 3'-beta-D-glukopiranosida", pic50: 7.77, ic50: 16.9, sim: 0.57, conf: 'tinggi', org: 'Stemona tuberosa' },
-    { id: 'CNP0208481.1', name: 'Iriflofenon 3-C-glukosida', pic50: 7.76, ic50: 17.5, sim: 0.71, conf: 'tinggi', org: 'Aquilaria sinensis | Cyclopia genistoides' },
-    { id: 'CNP0250418.6', name: '8-C-Glukosilnaringenin', pic50: 7.75, ic50: 17.9, sim: 0.48, conf: 'sedang', org: 'Piper umbellatum' },
-    { id: 'CNP0126126.1', name: '(tanpa nama di COCONUT)', pic50: 7.71, ic50: 19.4, sim: 0.54, conf: 'tinggi', org: 'Aaptos aaptos | Aconitum nevadense' },
-    { id: 'CNP0211501.2', name: 'Carnemycin G', pic50: 7.63, ic50: 23.6, sim: 0.41, conf: 'sedang', org: 'Aspergillus sp.' },
+    { id: 'CNP0568679.1', name: 'Thiophenyl glucoside derivative', pic50: 7.93, ic50: 11.8, sim: 0.47, conf: 'moderate', org: 'Eclipta prostrata' },
+    { id: 'CNP0233692.1', name: 'Methoxylated phenolic glycoside', pic50: 7.89, ic50: 12.8, sim: 0.56, conf: 'high', org: 'Alseodaphne corneri' },
+    { id: 'CNP0145876.1', name: 'Unnamed in COCONUT', pic50: 7.79, ic50: 16.1, sim: 0.49, conf: 'moderate', org: 'Hibiscus cannabinus' },
+    { id: 'CNP0323584.1', name: "Stilbostemin B 3'-β-D-glucopyranoside", pic50: 7.77, ic50: 16.9, sim: 0.57, conf: 'high', org: 'Stemona tuberosa' },
+    { id: 'CNP0208481.1', name: 'Iriflophenone 3-C-glucoside', pic50: 7.76, ic50: 17.5, sim: 0.71, conf: 'high', org: 'Aquilaria sinensis' },
+    { id: 'CNP0250418.6', name: '8-C-Glucosylnaringenin', pic50: 7.75, ic50: 17.9, sim: 0.48, conf: 'moderate', org: 'Piper umbellatum' },
+    { id: 'CNP0126126.1', name: 'Unnamed in COCONUT', pic50: 7.71, ic50: 19.4, sim: 0.54, conf: 'high', org: 'Aconitum nevadense' },
+    { id: 'CNP0211501.2', name: 'Carnemycin G', pic50: 7.63, ic50: 23.6, sim: 0.41, conf: 'moderate', org: 'Aspergillus sp.' },
   ],
 };
 
-function renderJelajah() {
+function renderScreening() {
   const sc = S.screening ? normaliseScreening(S.screening) : SCREEN_FALLBACK;
   const sm = sc.summary;
   const conf = sm.confidence;
+  const totalConf = conf.high + conf.moderate + conf.low;
 
-  $('#v-jelajah').innerHTML = `
-    <div class="section-head" style="margin-top:22px">
-      <h2>Jelajah senyawa bahan alam</h2>
-      <p>Model yang sama dipakai untuk menyaring database senyawa alam <b>COCONUT</b>.
-         Hasilnya: daftar prioritas untuk diuji di laboratorium — bukan klaim penemuan obat.</p>
-    </div>
-
-    <div class="card card--brand">
-      <div class="kpi-row">
-        <div><div class="kpi__label">Senyawa dinilai</div><div class="kpi__value">${int(sm.n_screened)}</div><div class="kpi__sub">dari ${int(sm.n_total)} senyawa COCONUT</div></div>
-        <div><div class="kpi__label">Kuat (pIC₅₀ ≥ 7)</div><div class="kpi__value" style="color:var(--good)">${int(sm.n_pic50_ge7)}</div><div class="kpi__sub">hanya ${nf((sm.n_pic50_ge7 / sm.n_screened) * 100, 2)}%</div></div>
-        <div><div class="kpi__label">Yang bisa dipercaya</div><div class="kpi__value">${int(sm.n_pic50_ge7_conf)}</div><div class="kpi__sub">kemiripan ≥ 0,3</div></div>
-        <div><div class="kpi__label">Sudah dikenal</div><div class="kpi__value">${int(sm.already_known)}</div><div class="kpi__sub">sudah ada di ChEMBL</div></div>
-      </div>
-      <div class="note" style="margin-top:18px"><span class="note__ic">${icon('info')}</span><div>
-        <b>Cara membaca hasil ini.</b> Dari ratusan ribu senyawa alam, hanya ${int(sm.n_pic50_ge7)} yang diperkirakan kuat,
-        dan tidak ada satu pun yang sekelas obat gliflozin. Pola kimianya sangat konsisten: hampir semuanya
-        <b>glikosida fenolik dan flavonoid C-glikosida</b> — golongan yang memang mirip phlorizin. Artinya model
-        menemukan kembali logika kimia yang benar, bukan menebak acak.
-      </div></div>
-    </div>
-
-    <div class="grid-2" style="margin-top:18px">
-      <div class="card">
-        <div class="card__head"><span class="card__ic">${icon('shield')}</span>
-          <div><div class="card__title">Seberapa yakin model pada hasil ini?</div>
-          <div class="card__sub">dikelompokkan menurut kemiripan ke data latih</div></div></div>
-        ${C.share({ parts: [
-          { label: 'Bisa dipegang', value: conf.tinggi, color: 'var(--s1)' },
-          { label: 'Cukup', value: conf.sedang, color: 'var(--s4)', ink: '#2A1F00' },
-          { label: 'Perlu hati-hati', value: conf.rendah, color: 'var(--s2)' },
-        ], width: 500 })}
-        <div class="note note--warn" style="margin-top:12px"><span class="note__ic">${icon('alert')}</span><div>
-          Inilah bagian terpenting: <b>${nf((conf.rendah / (conf.tinggi + conf.sedang + conf.rendah)) * 100, 0)}% senyawa berada di luar
-          wilayah yang dikuasai model.</b> Kami menampilkannya terbuka, bukan menyembunyikannya.
-        </div></div>
-      </div>
-      <div class="card">
-        <div class="card__head"><span class="card__ic">${icon('leaf')}</span>
-          <div><div class="card__title">Penyaringan database</div>
-          <div class="card__sub">senyawa tanpa catatan organisme sumber dibuang sejak awal</div></div></div>
-        ${C.funnel({ steps: [
-          { label: 'Total senyawa COCONUT', value: sm.n_total },
-          { label: 'Punya data organisme & MW 150–900 Da', value: 246801 },
-          { label: 'Valid & unik setelah standarisasi', value: sm.n_screened },
-        ], width: 480 })}
-      </div>
-    </div>
-
-    <div class="section-head"><h2>Kandidat teratas (${int(sc.candidates.length)} senyawa)</h2>
-      <p>Klik baris mana pun untuk melihat analisis lengkapnya${sc.candidates[0]?.smiles ? '' : ' (butuh SMILES — muat berkas hasil screening-mu untuk mengaktifkan ini)'}.</p></div>
-    <div class="card card--pad0">
-      <div style="padding:16px 22px;display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;border-bottom:1px solid var(--line)">
-        <div class="field" style="flex:2;min-width:200px">
-          <label class="label" for="sc-q">Cari nama / organisme</label>
-          <input type="text" id="sc-q" placeholder="mis. Eclipta, glukosida, Flavonoids">
+  $('#v-screening').innerHTML = `
+    <div class="wrap">
+      <section class="sec sec--tight">
+        <p class="eyebrow">Screening result</p>
+        <div class="split" style="align-items:end">
+          <h2>What came back from a natural product library</h2>
+          <p class="note" style="margin:0">The same model was run across COCONUT, a public collection of
+            compounds isolated from living organisms. The useful part of this page is how small the
+            trustworthy fraction turned out to be.</p>
         </div>
-        <div class="field" style="flex:1;min-width:160px">
-          <label class="label" for="sc-c">Kepercayaan</label>
-          <select id="sc-c">
-            <option value="">semua</option>
-            <option value="tinggi">bisa dipegang</option>
-            <option value="sedang">cukup</option>
-            <option value="rendah">perlu hati-hati</option>
-          </select>
+
+        <div class="readout-row" style="margin-top:36px;gap:44px">
+          <div><div class="ro__k">Compounds scored</div><div class="ro__v ro__v--sm">${int(sm.n_screened)}</div><div class="ro__s">of ${int(sm.n_total)} in the library</div></div>
+          <div><div class="ro__k">pIC₅₀ ≥ 7</div><div class="ro__v ro__v--sm" style="color:var(--ink)">${int(sm.n_pic50_ge7)}</div><div class="ro__s">${(sm.n_pic50_ge7 / sm.n_screened * 100).toFixed(2)}% of the library</div></div>
+          <div><div class="ro__k">Hits inside the domain</div><div class="ro__v ro__v--sm">${int(sm.n_pic50_ge7_conf)}</div><div class="ro__s">similarity ≥ 0.30</div></div>
+          <div><div class="ro__k">Already measured</div><div class="ro__v ro__v--sm">${int(sm.already_known)}</div><div class="ro__s">present in ChEMBL too</div></div>
         </div>
-        <div class="pills" id="sc-count" style="padding-bottom:6px">${pill('brand', `${int(sc.candidates.length)} kandidat`)}</div>
-      </div>
-      <div class="t-wrap"><table>
-        <thead><tr><th>ID COCONUT</th><th>Nama</th><th class="num">pIC₅₀</th><th class="num">IC₅₀ (nM)</th>
-          <th class="num">Kemiripan</th><th>Kepercayaan</th><th>Organisme sumber</th></tr></thead>
-        <tbody id="sc-tbody"></tbody>
-      </table></div>
-      <div style="padding:16px 22px 20px">
-        <div class="btn-row">
+
+        <div class="cols-2" style="margin-top:44px;align-items:start">
+          <div class="card">
+            <div class="panel__h"><h3 class="panel__t">How much of this the model can vouch for</h3></div>
+            ${C.share({
+              parts: [
+                { label: 'Inside domain', value: conf.high },
+                { label: 'At the edge', value: conf.moderate },
+                { label: 'Outside domain', value: conf.low },
+              ], width: cw(500),
+            })}
+            <div class="callout callout--accent" style="margin-top:16px">${icon('alert')}<div>
+              <b>${(conf.low / totalConf * 100).toFixed(0)}% of the library sits outside the model's domain.</b>
+              Those predictions are extrapolations. Showing this is the point: a screening result that
+              hides it is not a result, it is a list.
+            </div></div>
+          </div>
+          <div class="card">
+            <div class="panel__h"><h3 class="panel__t">Getting from the library to a shortlist</h3></div>
+            ${C.funnel({
+              steps: [
+                { label: 'Compounds in COCONUT', value: sm.n_total },
+                { label: 'With a recorded source organism, MW 150 to 900 Da', value: 246801 },
+                { label: 'Valid and unique after standardisation', value: sm.n_screened },
+                { label: 'Predicted pIC₅₀ ≥ 7', value: sm.n_pic50_ge7 },
+              ], width: cw(480),
+            })}
+            <p class="fine" style="margin-top:12px">Compounds with no recorded source organism were dropped
+              first: a hit nobody can trace back to a plant is not useful to this project.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec">
+        <p class="eyebrow">Shortlist</p>
+        <div class="split" style="align-items:end;margin-bottom:22px">
+          <h2>Top-ranked candidates</h2>
+          <p class="note" style="margin:0">Nearly all of them are phenolic or flavonoid glycosides, the same
+            family phlorizin belongs to. The model rediscovered the chemistry the field already
+            follows, which is reassurance rather than discovery.</p>
+        </div>
+        <div class="card" id="cand-table"></div>
+        <div class="btn-row" style="margin-top:18px">
           <label class="btn btn--ghost btn--sm" style="cursor:pointer">
-            ${icon('upload')} Muat SGLT2_screening_results.csv
+            Load your own screening CSV
             <input type="file" id="scfile" accept=".csv" hidden>
           </label>
-          <button class="btn btn--ghost btn--sm" id="sc-csv">${icon('download')} Unduh tabel ini</button>
+          <button class="btn btn--ghost btn--sm" id="sc-csv">Download this table</button>
         </div>
-        <p class="muted" id="scstat" style="margin:10px 0 0">
-          ${S.screening ? `Memuat ${int(sc.candidates.length)} kandidat teratas hasil penyaringan Project-SGLT2.` : `Belum punya berkasnya? Jalankan <span class="mono">python tools/04_screen_coconut.py</span> di laptop setelah mengunduh COCONUT — panduannya ada di README.`}
-        </p>
-      </div>
-    </div>
-    <div id="expl"></div>`;
+        <p class="fine" id="scstat" style="margin-top:10px">
+          Run <span class="mono">python tools/04_screen_coconut.py</span> to regenerate this from the full
+          library; the COCONUT download is too large to ship with the app.</p>
+      </section>
+      <div id="explorer"></div>
+    </div>`;
 
-  const paintCandidates = () => {
-    const q = ($('#sc-q')?.value || '').trim().toLowerCase();
-    const cf = $('#sc-c')?.value || '';
-    const filtered = sc.candidates.filter((c) => (!cf || c.conf === cf)
-      && (!q || c.name.toLowerCase().includes(q) || c.org.toLowerCase().includes(q) || c.id.toLowerCase().includes(q)));
-    $('#sc-count').innerHTML = pill('brand', `${int(filtered.length)} kandidat`);
-    $('#sc-tbody').innerHTML = filtered.slice(0, 250).map((c) => {
-      const tone = c.conf === 'tinggi' ? 'good' : c.conf === 'sedang' ? 'warning' : 'serious';
-      return `<tr ${c.smiles ? `data-analyse="${esc(c.smiles)}" style="cursor:pointer"` : ''}>
-        <td class="mono" style="font-size:12px">${esc(c.id)}</td>
-        <td>${esc(c.name)}</td>
-        <td class="num" style="font-weight:750;color:var(--good)">${nf(c.pic50)}</td>
-        <td class="num">${nf(c.ic50, 1)}</td>
-        <td class="num">${nf(c.sim)}</td>
-        <td>${pill(tone, c.conf)}</td>
-        <td style="font-style:italic;color:var(--ink-2)">${esc(c.org)}</td></tr>`;
-    }).join('') || '<tr><td colspan="7" class="t-empty">Tidak ada kandidat yang cocok.</td></tr>';
-  };
-  paintCandidates();
-  $('#sc-q').addEventListener('input', paintCandidates);
-  $('#sc-c').addEventListener('change', paintCandidates);
+  new SortableTable('#cand-table', {
+    columns: [
+      { key: 'id', label: 'COCONUT ID', get: (r) => r.id, cell: (r) => `<span class="mono" style="font-size:11.5px">${esc(r.id)}</span>` },
+      { key: 'name', label: 'Name', get: (r) => r.name },
+      { key: 'pic50', label: 'pIC₅₀', num: true, get: (r) => r.pic50, cell: (r) => `<strong>${n2(r.pic50)}</strong>` },
+      { key: 'ic50', drop: 2, label: 'IC₅₀', num: true, get: (r) => r.ic50, cell: (r) => formatIC50(r.ic50) },
+      { key: 'sim', label: 'Similarity', num: true, get: (r) => r.sim, cell: (r) => n2(r.sim) },
+      { key: 'conf', label: 'Domain', get: (r) => r.conf,
+        cell: (r) => tag(r.conf === 'high' ? 'good' : r.conf === 'moderate' ? 'warn' : 'bad', r.conf) },
+      { key: 'org', drop: 3, label: 'Source organism', get: (r) => r.org, cell: (r) => `<em>${esc(r.org)}</em>` },
+    ],
+    rows: sc.candidates,
+    sort: { key: 'pic50', dir: -1 },
+    rowAttrs: (r) => (r.smiles ? `class="clickable" data-smiles="${esc(r.smiles)}"` : ''),
+  });
+
   $('#scfile').addEventListener('change', onScreeningFile);
-  $('#sc-csv').addEventListener('click', () => download(`biomolex_kandidat_${today()}.csv`, toCsv(sc.candidates, [
-    { label: 'id', get: (r) => r.id }, { label: 'nama', get: (r) => r.name },
-    { label: 'pIC50_prediksi', get: (r) => r.pic50 }, { label: 'IC50_prediksi_nM', get: (r) => r.ic50 },
-    { label: 'kemiripan', get: (r) => r.sim }, { label: 'kepercayaan', get: (r) => r.conf },
-    { label: 'organisme', get: (r) => r.org }, { label: 'smiles', get: (r) => r.smiles ?? '' }])));
+  $('#sc-csv').addEventListener('click', () => download(`biomolex-candidates-${today()}.csv`, toCsv(sc.candidates, [
+    { label: 'id', get: (r) => r.id }, { label: 'name', get: (r) => r.name },
+    { label: 'predicted_pIC50', get: (r) => r.pic50 }, { label: 'predicted_IC50_nM', get: (r) => r.ic50 },
+    { label: 'nearest_similarity', get: (r) => r.sim }, { label: 'domain', get: (r) => r.conf },
+    { label: 'source_organism', get: (r) => r.org }, { label: 'smiles', get: (r) => r.smiles ?? '' }])));
 }
 
 function normaliseScreening(raw) {
   const s = raw.summary || {};
+  // the screening script writes confidence_counts; a hand-made summary may say confidence
+  const cc = s.confidence_counts || s.confidence || {};
   return {
     summary: {
-      n_screened: s.n_screened ?? 0, n_total: s.n_total ?? 738793, n_new: s.n_new ?? 0,
+      n_total: s.n_total ?? 738793, n_screened: s.n_screened ?? 0,
       n_pic50_ge7: s.n_pic50_ge7 ?? 0, n_pic50_ge7_conf: s.n_pic50_ge7_conf ?? 0,
       already_known: s.already_known ?? 0,
-      confidence: { tinggi: s.confidence_counts?.tinggi ?? 0, sedang: s.confidence_counts?.sedang ?? 0, rendah: s.confidence_counts?.rendah ?? 0 },
+      confidence: {
+        high: cc.high ?? 0,
+        moderate: cc.moderate ?? 0,
+        low: cc.low ?? 0,
+      },
     },
     candidates: (raw.candidates || []).map((c) => ({
-      id: c.identifier ?? c.id, name: c.name || '(tanpa nama)',
+      id: c.identifier ?? c.id, name: c.name || 'Unnamed in COCONUT',
       pic50: c.pIC50_pred ?? c.pic50, ic50: c.IC50_pred_nM ?? c.ic50,
-      sim: c.max_tanimoto_to_train ?? c.sim, conf: c.confidence ?? c.conf,
-      org: String(c.organisms ?? c.org ?? '').split('|').slice(0, 3).join(' | '),
+      sim: c.max_tanimoto_to_train ?? c.sim,
+      conf: c.confidence ?? c.conf ?? '',
+      org: String(c.organisms ?? c.org ?? '').split('|')[0].trim(),
       smiles: c.smiles_std ?? c.smiles,
     })),
   };
@@ -1303,304 +1566,264 @@ async function onScreeningFile(e) {
   const f = e.target.files?.[0];
   if (!f) return;
   const st = $('#scstat');
-  st.textContent = `Membaca ${f.name} (${(f.size / 1e6).toFixed(1)} MB)…`;
+  st.textContent = `reading ${f.name} (${(f.size / 1e6).toFixed(1)} MB)…`;
   try {
     const rows = parseCsv(await f.text());
-    if (!rows.length || !('pIC50_pred' in rows[0])) throw new Error('kolom pIC50_pred tidak ditemukan');
+    if (!rows.length || !('pIC50_pred' in rows[0])) throw new Error('no pIC50_pred column found');
     S.explorer = rows.map((r) => ({
-      id: r.identifier, name: r.name || '(tanpa nama)', pic50: parseFloat(r.pIC50_pred),
+      id: r.identifier, name: r.name || 'Unnamed in COCONUT', pic50: parseFloat(r.pIC50_pred),
       ic50: parseFloat(r.IC50_pred_nM), sim: parseFloat(r.max_tanimoto_to_train),
-      conf: r.confidence || '', org: r.organisms || '', klass: r.np_classifier_class || '', smiles: r.smiles_std || '',
+      conf: r.confidence ?? '',
+      org: (r.organisms || '').split('|')[0].trim(), klass: r.np_classifier_class || '', smiles: r.smiles_std || '',
     })).filter((r) => Number.isFinite(r.pic50));
-    st.innerHTML = `<b style="color:var(--good)">${int(S.explorer.length)} baris dimuat.</b> Gunakan penyaring di bawah.`;
+    st.innerHTML = `<b>${int(S.explorer.length)} rows loaded.</b> Filter them below.`;
     renderExplorer();
   } catch (err) {
-    st.innerHTML = `<b style="color:var(--critical)">Gagal membaca: ${esc(err.message)}</b>`;
+    st.innerHTML = `<b style="color:var(--accent)">could not read that file: ${esc(err.message)}</b>`;
   }
 }
 
 function renderExplorer() {
-  $('#expl').innerHTML = `
-    <div class="section-head"><h2>Penjelajah hasil lengkap</h2></div>
-    <div class="card card--pad0">
-      <div style="padding:20px 22px;display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end">
-        <div class="field" style="flex:1;min-width:140px"><label class="label" for="f1">pIC₅₀ minimum</label><input type="text" id="f1" value="7"></div>
-        <div class="field" style="flex:1;min-width:140px"><label class="label" for="f2">Kepercayaan</label>
-          <select id="f2"><option value="">semua</option><option value="tinggi">bisa dipegang</option>
-          <option value="sedang">cukup</option><option value="rendah">perlu hati-hati</option></select></div>
-        <div class="field" style="flex:2;min-width:180px"><label class="label" for="f3">Cari organisme / nama</label>
-          <input type="text" id="f3" placeholder="mis. Aspalathus, glukosida"></div>
-        <button class="btn btn--sm" id="fap">Terapkan</button>
-        <button class="btn btn--ghost btn--sm" id="fcsv">${icon('download')} Unduh saringan</button>
+  $('#explorer').innerHTML = `
+    <section class="sec">
+      <p class="eyebrow">Full result</p>
+      <div class="card">
+        <div style="padding:22px 26px;display:flex;gap:18px;flex-wrap:wrap;align-items:end">
+          <div class="field" style="flex:1;min-width:130px"><label class="lbl" for="f1">Minimum pIC₅₀</label><input type="text" id="f1" value="7"></div>
+          <div class="field" style="flex:1;min-width:140px"><label class="lbl" for="f2">Domain</label>
+            <select id="f2"><option value="">any</option><option value="high">inside</option>
+            <option value="moderate">edge</option><option value="low">outside</option></select></div>
+          <div class="field" style="flex:2;min-width:180px"><label class="lbl" for="f3">Organism or name contains</label>
+            <input type="text" id="f3" placeholder="Aspalathus, glucoside"></div>
+          <button class="btn btn--sm" id="fap">Apply</button>
+          <button class="btn btn--ghost btn--sm" id="fcsv">Download filtered</button>
+        </div>
+        <div id="fout"></div>
       </div>
-      <div id="fout"></div>
-    </div>`;
+    </section>`;
   $('#fap').addEventListener('click', applyFilter);
-  $('#fcsv').addEventListener('click', () => download(`biomolex_saringan_${today()}.csv`, toCsv(filterRows(), [
+  $('#fcsv').addEventListener('click', () => download(`biomolex-filtered-${today()}.csv`, toCsv(filterRows(), [
     { label: 'identifier', get: (r) => r.id }, { label: 'name', get: (r) => r.name },
     { label: 'pIC50_pred', get: (r) => r.pic50 }, { label: 'IC50_pred_nM', get: (r) => r.ic50 },
-    { label: 'max_tanimoto_to_train', get: (r) => r.sim }, { label: 'confidence', get: (r) => r.conf },
-    { label: 'organisms', get: (r) => r.org }, { label: 'smiles', get: (r) => r.smiles }])));
+    { label: 'nearest_similarity', get: (r) => r.sim }, { label: 'domain', get: (r) => r.conf },
+    { label: 'organism', get: (r) => r.org }, { label: 'smiles', get: (r) => r.smiles }])));
   applyFilter();
 }
 
 function filterRows() {
-  const min = parseFloat(String($('#f1').value).replace(',', '.')) || 0;
+  const min = parseFloat($('#f1').value) || 0;
   const c = $('#f2').value;
   const q = $('#f3').value.trim().toLowerCase();
   return S.explorer.filter((r) => r.pic50 >= min && (!c || r.conf === c)
-    && (!q || r.org.toLowerCase().includes(q) || r.name.toLowerCase().includes(q) || r.klass.toLowerCase().includes(q)))
-    .sort((a, b) => b.pic50 - a.pic50);
+    && (!q || r.org.toLowerCase().includes(q) || r.name.toLowerCase().includes(q) || r.klass.toLowerCase().includes(q)));
 }
 
 function applyFilter() {
   const f = filterRows();
-  const top = f.slice(0, 200);
   $('#fout').innerHTML = `
-    <div style="padding:0 22px 14px" class="pills">
-      ${pill('brand', `${int(f.length)} senyawa lolos saringan`)}
-      ${f.length > 200 ? pill('', 'menampilkan 200 teratas') : ''}
-    </div>
-    ${f.length ? `<div style="padding:0 22px 12px">${C.histogram({ values: f.slice(0, 20000).map((r) => r.pic50), bins: 26, width: 820, height: 170, xLabel: 'pIC₅₀ senyawa yang lolos saringan' })}</div>
-    <div class="t-wrap"><table>
-      <thead><tr><th>ID</th><th>Nama</th><th class="num">pIC₅₀</th><th class="num">IC₅₀ (nM)</th>
-      <th class="num">Kemiripan</th><th>Kepercayaan</th><th>Organisme</th></tr></thead>
-      <tbody>${top.map((r) => {
-        const tone = r.conf === 'tinggi' ? 'good' : r.conf === 'sedang' ? 'warning' : 'serious';
-        return `<tr ${r.smiles ? `data-analyse="${esc(r.smiles)}" style="cursor:pointer"` : ''}>
-          <td class="mono" style="font-size:12px">${esc(r.id)}</td>
-          <td>${esc(r.name.length > 44 ? `${r.name.slice(0, 44)}…` : r.name)}</td>
-          <td class="num" style="font-weight:750">${nf(r.pic50)}</td>
-          <td class="num">${nf(r.ic50, 1)}</td><td class="num">${nf(r.sim)}</td>
-          <td>${pill(tone, r.conf || '-')}</td>
-          <td style="font-style:italic;color:var(--ink-2)">${esc(r.org.split('|').slice(0, 2).join(' | '))}</td></tr>`;
-      }).join('')}</tbody></table></div>` : '<div class="t-empty">Tidak ada senyawa yang memenuhi saringan.</div>'}`;
+    <div style="padding:0 26px 14px"><span class="tag tag--accent">${int(f.length)} match the filter</span>
+      ${f.length > 300 ? '<span class="tag">showing the top 300</span>' : ''}</div>
+    ${f.length ? `<div style="padding:0 26px 14px">${C.histogram({
+      values: f.slice(0, 20000).map((r) => r.pic50), bins: 26, width: cw(820), height: 170,
+      xLabel: 'predicted pIC₅₀ of filtered compounds',
+    })}</div><div id="ftable"></div>` : '<p class="tbl-empty">Nothing matches that filter.</p>'}`;
+  if (!f.length) return;
+  new SortableTable('#ftable', {
+    columns: [
+      { key: 'id', label: 'ID', get: (r) => r.id, cell: (r) => `<span class="mono" style="font-size:11.5px">${esc(r.id)}</span>` },
+      { key: 'name', label: 'Name', get: (r) => r.name, cell: (r) => esc(r.name.length > 44 ? `${r.name.slice(0, 44)}…` : r.name) },
+      { key: 'pic50', label: 'pIC₅₀', num: true, get: (r) => r.pic50, cell: (r) => `<strong>${n2(r.pic50)}</strong>` },
+      { key: 'ic50', drop: 2, label: 'IC₅₀', num: true, get: (r) => r.ic50, cell: (r) => formatIC50(r.ic50) },
+      { key: 'sim', label: 'Similarity', num: true, get: (r) => r.sim, cell: (r) => n2(r.sim) },
+      { key: 'conf', label: 'Domain', get: (r) => r.conf,
+        cell: (r) => tag(r.conf === 'high' ? 'good' : r.conf === 'moderate' ? 'warn' : 'bad', r.conf || '—') },
+      { key: 'org', label: 'Organism', get: (r) => r.org, cell: (r) => `<em>${esc(r.org)}</em>` },
+    ],
+    rows: f.slice(0, 300),
+    sort: { key: 'pic50', dir: -1 },
+    rowAttrs: (r) => (r.smiles ? `class="clickable" data-smiles="${esc(r.smiles)}"` : ''),
+  });
 }
 
-/* ================================================================= MODEL */
+/* ═════════════════════════════════════════════════════════════ MODEL ═ */
 
 function renderModel() {
   const m = S.metrics;
   const ad = m?.applicability_domain || [];
-  const p2 = m?.project_sglt2 || null;
-  const scatter = S.testPreds
-    ? C.scatter({ x: S.testPreds.experimental, y: S.testPreds.predicted, sim: S.testPreds.max_tanimoto,
-        width: 440, height: 400, xLabel: 'Hasil uji laboratorium (pIC₅₀)', yLabel: 'Tebakan model (pIC₅₀)' })
-    : '';
+  const d = m?.dataset || {};
+  const cv = m?.cv_folds || [];
 
   $('#v-model').innerHTML = `
-    <div class="section-head" style="margin-top:22px">
-      <h2>Seberapa bagus modelnya?</h2>
-      <p>Semua angka di halaman ini dihitung dari data uji yang <b>tidak pernah dilihat model saat belajar</b>,
-         dan kerangka strukturnya dipisah total dari data latih.</p>
-    </div>
+    <div class="wrap">
+      <section class="sec sec--tight">
+        <p class="eyebrow">Model</p>
+        <div class="split" style="align-items:end">
+          <h2>Multi-fingerprint support-vector regression</h2>
+          <p class="note" style="margin:0">Every figure on this page comes from compounds the model never saw
+            during training, separated by chemical scaffold rather than at random.</p>
+        </div>
+        <div class="readout-row" style="margin-top:36px;gap:44px">
+          <div><div class="ro__k">R²</div><div class="ro__v ro__v--sm">${n2(m?.test_web?.R2 ?? 0.731)}</div><div class="ro__s">held-out test set</div></div>
+          <div><div class="ro__k">MAE</div><div class="ro__v ro__v--sm">${n2(m?.test_web?.MAE ?? 0.449)}</div><div class="ro__s">log units</div></div>
+          <div><div class="ro__k">RMSE</div><div class="ro__v ro__v--sm">${n2(m?.test_web?.RMSE ?? 0.606)}</div><div class="ro__s">95% CI ${n2(m?.rmse_ci95?.[0] ?? 0.54)}–${n2(m?.rmse_ci95?.[1] ?? 0.68)}</div></div>
+          <div><div class="ro__k">Support vectors</div><div class="ro__v ro__v--sm">${int(m?.support_vectors ?? 1014)}</div><div class="ro__s">of ${int(d.n_compounds ?? 1284)} compounds</div></div>
+        </div>
+        <div class="callout callout--accent" style="margin-top:28px">${icon('info')}<div>
+          <b>Reading RMSE ${n2(m?.test_web?.RMSE ?? 0.606)}.</b> pIC₅₀ is a base-10 logarithm, so an error of
+          0.6 log units is roughly a fourfold spread in IC₅₀ (10<sup>0.61</sup> ≈ 4). That is why the interface
+          always reports an interval. It is accurate enough to rank compounds and to triage a library; it is
+          not accurate enough to call a single number.
+        </div></div>
+      </section>
 
-    <div class="card card--brand">
-      <div class="grid-2" style="gap:24px;align-items:center">
-        <div>
-          <div class="pills" style="margin-bottom:12px">
-            ${pill('brand', 'Multi-FP + MinMax-SVR', 'atom')}
-            ${pill('good', S.backend.available ? 'Project-SGLT2 Python aktif' : 'model asli (WASM fallback)', 'check')}
+      <section class="sec">
+        <p class="eyebrow">How the model was built</p>
+        <div class="split" style="align-items:end;margin-bottom:34px">
+          <h2 style="max-width:18ch">Six decisions, and what each one cost</h2>
+          <p class="note" style="margin:0">A model is mostly the sum of the choices made before any fitting
+            happens. These are the six that mattered here, each with the number it moved. Read the right-hand
+            column on its own and it is the whole method in six figures.</p>
+        </div>
+
+        <div class="stack" style="gap:0">
+          ${[
+            ['01', 'Start from measurements, not literature claims',
+             `${int(d.n_raw_rows ?? 2323)} activity rows were pulled from ChEMBL for SGLT2. Rows with a
+              qualifier instead of a value (<span class="mono">&gt;</span> or <span class="mono">&lt;</span>),
+              wrong units, a validity comment, or a duplicate flag were removed, 612 rows in total. Repeat
+              measurements of the same compound were collapsed to their median, since the same molecule
+              measured in two labs is one data point, not two.`,
+             `${int(d.n_raw_rows ?? 2323)} rows → ${int(d.n_compounds ?? 1284)} compounds`],
+            ['02', 'Split by scaffold, not at random',
+             `A random split lets two analogues from the same paper land on opposite sides, and the model
+              scores well by recognising a scaffold it has already memorised. Compounds were grouped by
+              Bemis-Murcko scaffold and whole groups assigned to one side, with zero scaffold overlap
+              verified. This makes the reported numbers lower and honest.`,
+             `${int(d.n_scaffolds ?? 392)} scaffolds, 0 shared`],
+            ['03', 'Describe structure four ways at once',
+             `Morgan fingerprints capture local environments, atom pairs capture through-bond distance,
+              topological torsions capture four-atom paths, and MACCS keys capture named functional groups.
+              Concatenated, they give ${int(chem.N_FEATURES)} binary features. The ablation was decisive:
+              richer representation beat every change of algorithm.`,
+             `${int(chem.N_FEATURES)} descriptors`],
+            ['04', 'Use structural overlap as the kernel',
+             `Rather than feeding fingerprints to a generic kernel, the support-vector model compares two
+              compounds by the MinMax kernel, which on binary vectors is the Tanimoto coefficient, the
+              similarity measure chemists already use. The model therefore reasons in the same terms a
+              medicinal chemist would.`,
+             'C = 3, ε = 0.1'],
+            ['05', 'Choose the model on cross-validation, never on the test set',
+             `Eighteen feature-by-algorithm combinations were compared under five-fold scaffold
+              cross-validation on the training data alone. ${cv.length ? `Fold RMSE ranged ${n2(Math.min(...cv.map((f) => f.RMSE)))}–${n2(Math.max(...cv.map((f) => f.RMSE)))}.` : ''}
+              The test set was opened once, at the end, to report, never to choose.`,
+             `CV RMSE ${n2(m?.cv_mean?.RMSE ?? 0.68)} ± ${n2(m?.cv_sd?.RMSE ?? 0.04)}`],
+            ['06', 'Ship the domain with the model',
+             `A regression that answers every question equally confidently is misleading. Error was measured
+              against similarity to the nearest training compound, and those bands are carried in the model
+              file, so every prediction in this interface arrives with the error actually observed for
+              compounds like it.`,
+             `MAE ${n2(ad.at(-1)?.MAE ?? 0.37)} inside vs ${n2(ad[1]?.MAE ?? 0.84)} at the edge`],
+          ].map(([n, title, body, stat]) => `
+            <div class="step">
+              <div class="step__n">${n}</div>
+              <div>
+                <h3 class="step__t">${title}</h3>
+                <p class="step__d">${body}</p>
+              </div>
+              <div class="step__s">${stat}</div>
+            </div>`).join('')}
+        </div>
+      </section>
+
+      <section class="sec">
+        <p class="eyebrow">Evidence</p>
+        <div class="cols-2" style="align-items:start">
+          <div class="card">
+            <div class="panel__h"><h3 class="panel__t">Predicted against measured</h3>
+              <span class="fine">${int(S.testPreds?.n ?? 256)} held-out compounds</span></div>
+            ${S.testPreds ? C.scatter({
+              x: S.testPreds.experimental, y: S.testPreds.predicted, sim: S.testPreds.max_tanimoto,
+              labels: (S.testPreds.labels || []).map((l) => S.names[l]?.name || l),
+              width: cw(480), height: 420,
+              xLabel: 'measured pIC₅₀', yLabel: 'predicted pIC₅₀',
+            }) : '<p class="fine">Run the training script to generate this figure.</p>'}
+            <p class="fine" style="margin-top:10px">Solid dots sit inside the applicability domain; open rings fall outside it.
+              The band marks one log unit either side of a perfect call.</p>
           </div>
-          <div class="kpi-row">
-            <div><div class="kpi__label">R² data uji</div><div class="kpi__value">${nf(m?.test_web?.R2 ?? 0.731)}</div><div class="kpi__sub">makin dekat 1 makin baik</div></div>
-            <div><div class="kpi__label">Rata-rata meleset</div><div class="kpi__value">${nf(m?.test_web?.MAE ?? 0.449)}</div><div class="kpi__sub">satuan pIC₅₀ (MAE)</div></div>
-            <div><div class="kpi__label">RMSE</div><div class="kpi__value">${nf(m?.test_web?.RMSE ?? 0.606)}</div><div class="kpi__sub">CI 95%: ${nf(m?.rmse_ci95?.[0] ?? 0.535)}–${nf(m?.rmse_ci95?.[1] ?? 0.676)}</div></div>
-            <div><div class="kpi__label">Senyawa dipelajari</div><div class="kpi__value">${int(m?.dataset?.n_compounds ?? 1284)}</div><div class="kpi__sub">${int(m?.dataset?.n_train ?? 1028)} latih / ${int(m?.dataset?.n_test ?? 256)} uji</div></div>
+          <div class="card">
+            <div class="panel__h"><h3 class="panel__t">Error depends on similarity</h3>
+              <span class="fine">this is what the confidence labels mean</span></div>
+            ${C.bars({
+              rows: ad.map((b) => ({
+                label: `Tanimoto ${b.range}  (n=${b.n})`, value: b.MAE, strong: b.MAE < 0.45,
+              })), width: cw(480), unit: 'MAE',
+            })}
+            <div class="callout" style="margin-top:14px">${icon('info')}<div>
+              Compounds close to the training set are predicted roughly twice as accurately as compounds at
+              the edge of it. Cut-offs of 0.30 and 0.50 were chosen for this study; the evidence for them is
+              the table below.</div></div>
+            <div id="ad-table" style="margin-top:16px"></div>
+            <details style="margin-top:14px">
+              <summary class="lbl" style="cursor:pointer">References for the domain concept</summary>
+              <ul class="fine" style="padding-left:18px;margin-top:10px">
+                ${THRESHOLDS.references.map((r) => `<li style="margin-bottom:7px">${esc(r.text)} <a href="${esc(r.url)}" target="_blank" rel="noopener">link</a></li>`).join('')}
+              </ul>
+            </details>
           </div>
         </div>
-        <div class="note note--info"><span class="note__ic">${icon('info')}</span><div>
-          <b>Apa artinya RMSE ${nf(m?.test_web?.RMSE ?? 0.606)}?</b> Rata-rata tebakan model meleset sekitar
-          ${nf(m?.test_web?.RMSE ?? 0.606)} satuan pIC₅₀. Karena pIC₅₀ memakai skala logaritma, itu setara
-          ketidakpastian sekitar <b>4 kali lipat</b> pada IC₅₀ (10<sup>0,61</sup> ≈ 4). Karena itu BioMoleX
-          selalu menampilkan rentang, bukan satu angka pasti.
-        </div></div>
-      </div>
-    </div>
+      </section>
 
-    <div class="grid-2" style="margin-top:18px">
-      ${scatter ? `<div class="card">
-        <div class="card__head"><span class="card__ic">${icon('target')}</span>
-          <div><div class="card__title">Tebakan model vs hasil laboratorium</div>
-          <div class="card__sub">${int(S.testPreds.n)} senyawa uji · makin dekat garis merah makin tepat</div></div></div>
-        ${scatter}
-        <p class="muted" style="margin-top:8px">Warna titik menunjukkan tingkat kepercayaan:
-        ungu = bisa dipegang, kuning = cukup, jingga = perlu hati-hati.</p>
-      </div>` : ''}
-      <div class="card">
-        <div class="card__head"><span class="card__ic">${icon('shield')}</span>
-          <div><div class="card__title">Model lebih tepat untuk molekul yang mirip</div>
-          <div class="card__sub">inilah dasar label kepercayaan di setiap hasil</div></div></div>
-        ${C.bars({
-          rows: ad.map((b) => ({ label: `Kemiripan ${b.rentang} (n=${b.n})`, value: b.MAE, highlight: b.MAE < 0.45 })),
-          width: 480, unit: 'MAE', valueFmt: (v) => nf(v, 3),
-        })}
-        <div class="note" style="margin-top:12px"><span class="note__ic">${icon('info')}</span><div>
-          Galat hampir <b>dua kali lebih kecil</b> untuk senyawa yang mirip data latih. Karena itu setiap
-          prediksi di BioMoleX selalu datang bersama nilai kemiripan dan labelnya — bukan angka telanjang.
-        </div></div>
-        <div class="t-wrap" style="margin-top:12px"><table>
-          <thead><tr><th>Kemiripan</th><th class="num">Jumlah</th><th class="num">MAE</th><th class="num">RMSE</th></tr></thead>
-          <tbody>${ad.map((b) => `<tr><td>${esc(b.rentang)}</td><td class="num">${b.n}</td>
-            <td class="num">${nf(b.MAE, 3)}</td><td class="num">${nf(b.RMSE, 3)}</td></tr>`).join('')}</tbody>
-        </table></div>
-      </div>
-    </div>
-
-    ${p2 ? `
-    <div class="section-head">
-      <h2>Perbandingan Model &amp; Ablasi Fitur (Project-SGLT2)</h2>
-      <p>Seluruh eksperimen pembandingan model, ablasi 18 kombinasi fitur × algoritma, dan uji 5-seed scaffold split dari riset Project-SGLT2.</p>
-    </div>
-
-    <div class="card">
-      <div class="card__head"><span class="card__ic">${icon('chart')}</span>
-        <div><div class="card__title">Perbandingan 6 model pada data uji (scaffold split, seed 42, n=256)</div>
-        <div class="card__sub">Semakin kecil RMSE semakin akurat · garis tipis menunjukkan interval kepercayaan 95%</div></div></div>
-      <div class="grid-2" style="gap:20px;align-items:center">
-        <div>
-          ${C.bars({
-            rows: p2.model_comparison.map((r) => ({
-              label: r.is_primary ? 'Multi-FP SVR (Final)' : r.model,
-              value: r.RMSE,
-              ci_low: r.ci_low,
-              ci_high: r.ci_high,
-              highlight: r.is_primary,
-              color: r.is_primary ? 'var(--s1)' : 'var(--s3)',
-              note: `${r.features} · R²=${nf(r.R2, 3)} · MAE=${nf(r.MAE, 3)}`,
-            })),
-            width: 500, unit: 'RMSE', valueFmt: (v) => nf(v, 3), showCI: true,
-          })}
+      <section class="sec">
+        <p class="eyebrow">Limits</p>
+        <div class="split">
+          <div>
+            <h2 style="margin-bottom:18px">What BioMoleX does not claim</h2>
+            <div id="claims-table"></div>
+          </div>
+          <div>
+            <h3 style="font-size:16px;margin-bottom:14px">Known limitations</h3>
+            <ol class="note" style="padding-left:18px">
+              <li style="margin-bottom:9px">The model reads 2D structure only. It has no protein structure, no binding pose, and no conformational energy.</li>
+              <li style="margin-bottom:9px">Training data is dominated by C-aryl glucosides, so unrelated scaffolds fall outside the domain by construction.</li>
+              <li style="margin-bottom:9px">RMSE ${n2(m?.test_web?.RMSE ?? 0.606)} log units is roughly a fourfold spread in IC₅₀.</li>
+              <li style="margin-bottom:9px">ADMET and structural alerts are published rules and substructure patterns, not trained models.</li>
+              <li style="margin-bottom:9px">3D conformers are precomputed for the showcase compounds; other structures display in 2D, which is what the calculation uses anyway.</li>
+              <li>No computational prediction replaces an assay.</li>
+            </ol>
+          </div>
         </div>
-        <div class="t-wrap">
-          <table>
-            <thead><tr><th>Model</th><th>Fitur</th><th class="num">R²</th><th class="num">MAE</th><th class="num">RMSE</th></tr></thead>
-            <tbody>${p2.model_comparison.map((r) => `
-              <tr>
-                <td>${r.is_primary ? `<b>${esc(r.model)}</b> ${pill('brand', 'Utama')}` : esc(r.model)}</td>
-                <td>${esc(r.features)}</td>
-                <td class="num">${nf(r.R2, 3)}</td>
-                <td class="num">${nf(r.MAE, 3)}</td>
-                <td class="num"><b>${nf(r.RMSE, 3)}</b></td>
-              </tr>`).join('')}</tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-
-    <div class="grid-2" style="margin-top:18px">
-      <div class="card">
-        <div class="card__head"><span class="card__ic">${icon('layers')}</span>
-          <div><div class="card__title">Ablasi 18 kombinasi fitur × algoritma (5-Fold CV)</div>
-          <div class="card__sub">diurutkan dari RMSE terendah</div></div></div>
-        <div class="t-wrap" style="max-height:360px">
-          <table>
-            <thead><tr><th>#</th><th>Fitur</th><th>Algoritma</th><th class="num">R²</th><th class="num">MAE</th><th class="num">RMSE</th></tr></thead>
-            <tbody>${p2.ablation_cv.map((r) => `
-              <tr>
-                <td class="num">${r.rank}</td>
-                <td>${r.rank === 1 ? `<b>${esc(r.features)}</b>` : esc(r.features)}</td>
-                <td>${r.rank === 1 ? `<b>${esc(r.model)}</b>` : esc(r.model)}</td>
-                <td class="num">${nf(r.R2, 3)}</td>
-                <td class="num">${nf(r.MAE, 3)}</td>
-                <td class="num">${r.rank === 1 ? `<b>${nf(r.RMSE, 3)}</b>` : nf(r.RMSE, 3)}</td>
-              </tr>`).join('')}</tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card__head"><span class="card__ic">${icon('shield')}</span>
-          <div><div class="card__title">Uji ketangguhan 5-seed scaffold split (seed 42–46)</div>
-          <div class="card__sub">Baseline Morgan-bit SVR vs Final Multi-FP SVR</div></div></div>
-        <div class="t-wrap">
-          <table>
-            <thead><tr><th>Seed</th><th>Konfigurasi</th><th class="num">R²</th><th class="num">MAE</th><th class="num">RMSE</th></tr></thead>
-            <tbody>${p2.multiseed.rows.map((r) => `
-              <tr>
-                <td class="num">${r.seed}</td>
-                <td>${r.config === 'Final' ? `<b>Multi-FP SVR (Final)</b>` : 'Baseline (Morgan-bit SVR)'}</td>
-                <td class="num">${nf(r.R2, 3)}</td>
-                <td class="num">${nf(r.MAE, 3)}</td>
-                <td class="num">${nf(r.RMSE, 3)}</td>
-              </tr>`).join('')}</tbody>
-          </table>
-        </div>
-        <div class="note" style="margin-top:12px"><span class="note__ic">${icon('info')}</span><div>
-          Rata-rata 5 seed — <b>Final:</b> R² ${nf(p2.multiseed.summary.final.R2_mean, 3)} ± ${nf(p2.multiseed.summary.final.R2_sd, 3)}, RMSE ${nf(p2.multiseed.summary.final.RMSE_mean, 3)} ± ${nf(p2.multiseed.summary.final.RMSE_sd, 3)} ·
-          <b>Baseline:</b> R² ${nf(p2.multiseed.summary.baseline.R2_mean, 3)}, RMSE ${nf(p2.multiseed.summary.baseline.RMSE_mean, 3)}.
-        </div></div>
-      </div>
-    </div>` : ''}
-
-    <div class="section-head"><h2>Bagaimana modelnya dibuat</h2></div>
-    <div class="grid-3">
-      ${[['Data dibersihkan', `${int(m?.dataset?.n_raw_rows ?? 2323)} baris ChEMBL disaring jadi ${int(m?.dataset?.n_compounds ?? 1284)} senyawa unik: hanya nilai pasti (bukan "<" atau ">"), satuan nM, pada SGLT2 manusia. Pengukuran ganda digabung memakai nilai tengah.`],
-        ['Struktur diseragamkan', 'RDKit membersihkan struktur, membuang garam, menetralkan muatan, dan mempertahankan arah ruang (stereokimia).'],
-        ['Diubah jadi angka', `Tiap molekul diterjemahkan menjadi ${int(chem.N_FEATURES)} ciri: Morgan, AtomPair, TopologicalTorsion, dan MACCS.`],
-        ['Dibagi secara jujur', `Pembagian Bemis–Murcko: ${int(m?.dataset?.n_scaffolds ?? 392)} kerangka struktur dipisah total, sehingga kerangka yang sama tidak pernah muncul di dua sisi. Pembagian acak akan membuat nilai akurasi terlihat bagus secara palsu.`],
-        ['Model dipilih lewat uji', 'Validasi silang 5 lipatan membandingkan 18 kombinasi ciri × algoritma. Pemenangnya: Multi-FP + MinMax-SVR.'],
-        ['Dijalankan di peramban', 'Model diekspor menjadi daftar senyawa penopang dan koefisiennya, lalu rumusnya dihitung ulang di JavaScript. Hasilnya identik dengan di Python.']]
-        .map(([t, d], i) => `<div class="card">
-          <div class="card__head">
-            <span class="card__ic" style="font-weight:800;font-size:15px">${i + 1}</span>
-            <div class="card__title">${esc(t)}</div></div>
-          <p class="muted" style="margin:0">${esc(d)}</p></div>`).join('')}
-    </div>
-
-    <div class="section-head"><h2>Yang BioMoleX tidak klaim</h2>
-      <p>Ini bagian yang paling sering ditanyakan juri. Jawabannya kami tulis terbuka.</p></div>
-    <div class="card">
-      <div class="t-wrap"><table>
-        <thead><tr><th>Layanan</th><th>Untuk apa</th><th>Bisa otomatis?</th><th>Yang dilakukan BioMoleX</th></tr></thead>
-        <tbody>
-          <tr><td><b>SwissADME</b></td><td>Profil ADME, BOILED-Egg</td><td>${pill('warning', 'tidak ada API publik')}</td>
-            <td>Menghitung sendiri parameter yang aturannya terbuka (Lipinski, Ghose, Veber, Egan, Muegge, ruang WLOGP–TPSA) + tautan verifikasi.</td></tr>
-          <tr><td><b>ProTox 3.0</b></td><td>LD50, kelas toksisitas</td><td>${pill('warning', 'tidak ada API publik')}</td>
-            <td>Mencari ${ALERTS.length} pola gugus bermasalah dan memetakannya ke endpoint. <b>Tidak</b> mengarang nilai LD50.</td></tr>
-          <tr><td><b>ADMETlab 3.0</b></td><td>Prediksi ADMET machine learning</td><td>${pill('warning', 'terhalang CORS')}</td>
-            <td>Disediakan tautan; bila perlu otomatis, panggil dari notebook lalu unggah hasilnya.</td></tr>
-          <tr><td><b>IBFI</b></td><td>Sumber tumbuhan Indonesia</td><td>${S.backend.available ? pill('good', 'aktif via backend') : pill('warning', 'indeks lokal + tautan')}</td>
-            <td>Indeks InChIKey lengkap (${S.plants?.ibfiSize ? `${int(S.plants.ibfiSize)} senyawa IBFI` : ''}${S.plants ? ` + ${S.plants.size} kurasi lokal/${S.plants.speciesCount} spesies` : ''})${S.backend.available ? ', plus pengambilan daftar spesies langsung dari IBFI.' : '.'}</td></tr>
-          <tr><td><b>ChEMBL</b></td><td>Data latih</td><td>${pill('good', 'sudah dipakai')}</td>
-            <td>${int(m?.dataset?.n_raw_rows ?? 2323)} baris diproses jadi model yang berjalan di halaman ini.</td></tr>
-        </tbody>
-      </table></div>
-    </div>
-
-    <div class="section-head"><h2>Batasan yang kami akui</h2></div>
-    <div class="card">
-      <ol style="margin:0;padding-left:22px;font-size:14px;color:var(--ink-2);line-height:1.75">
-        <li>Model hanya membaca struktur 2D. Ia tidak memodelkan bentuk 3D protein maupun cara molekul menempel.</li>
-        <li>Rata-rata meleset ${nf(m?.test_web?.RMSE ?? 0.606)} satuan pIC₅₀ — setara ketidakpastian sekitar 4 kali lipat pada IC₅₀.</li>
-        <li>Data latih didominasi turunan C-aril glukosida, sehingga prediksi untuk golongan kimia yang jauh berbeda kurang bisa dipercaya.</li>
-        <li>Profil ADMET dan tanda bahaya berbasis aturan dan pola substruktur, bukan model ADMET terlatih.</li>
-        <li>Tampilan 3D tersedia untuk senyawa pilihan yang konformernya sudah dihitung; struktur 2D selalu tersedia dan itulah yang dipakai menghitung.</li>
-        <li>Prediksi komputasi tidak menggantikan uji in vitro maupun in vivo.</li>
-      </ol>
-    </div>
-
-    <div class="grid-2" style="margin-top:18px">
-      <div class="card">
-        <div class="card__head"><span class="card__ic">${icon('book')}</span><div class="card__title">Sumber data</div></div>
-        <div class="stack" style="gap:8px">
-          <a class="link-row" href="https://www.ebi.ac.uk/chembl/explore/target/CHEMBL3884" target="_blank" rel="noopener noreferrer">${icon('external')}<b>ChEMBL — target SGLT2</b><span>data IC₅₀ untuk melatih model</span></a>
-          <a class="link-row" href="https://coconut.naturalproducts.net/" target="_blank" rel="noopener noreferrer">${icon('external')}<b>COCONUT 2.0</b><span>database senyawa bahan alam</span></a>
-          <a class="link-row" href="https://ibfi.ibios.org/" target="_blank" rel="noopener noreferrer">${icon('external')}<b>IBFI</b><span>indeks tumbuhan obat Indonesia</span></a>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card__head"><span class="card__ic">${icon('book')}</span><div class="card__title">Metode yang dirujuk</div></div>
-        <ul style="margin:0;padding-left:20px;font-size:13.5px;color:var(--ink-2);line-height:1.7">
-          <li>Morgan fingerprint / ECFP — Rogers &amp; Hahn (2010)</li>
-          <li>Pembagian berbasis kerangka — Bemis &amp; Murcko (1996)</li>
-          <li>Aturan mirip-obat — Lipinski (1997), Ghose (1999), Egan (2000), Muegge (2001), Veber (2002)</li>
-          <li>Perkiraan kelarutan ESOL — Delaney (2004)</li>
-          <li>Peringatan substruktur — Brenk dkk. (2008); PAINS — Baell &amp; Holloway (2010)</li>
-          <li>BOILED-Egg — Daina &amp; Zoete (2016); SwissADME — Daina dkk. (2017)</li>
-        </ul>
-      </div>
+      </section>
     </div>`;
+
+  new SortableTable('#ad-table', {
+    columns: [
+      { key: 'range', label: 'Similarity', get: (r) => r.range },
+      { key: 'n', label: 'n', num: true, get: (r) => r.n },
+      { key: 'MAE', label: 'MAE', num: true, get: (r) => r.MAE, cell: (r) => n2(r.MAE, 3) },
+      { key: 'RMSE', label: 'RMSE', num: true, get: (r) => r.RMSE, cell: (r) => n2(r.RMSE, 3) },
+    ],
+    rows: ad,
+    sort: { key: 'range', dir: 1 },
+  });
+
+  new SortableTable('#claims-table', {
+    columns: [
+      { key: 'service', label: 'Service', get: (r) => r.service, cell: (r) => `<strong>${esc(r.service)}</strong>` },
+      { key: 'for', label: 'Would provide', get: (r) => r.for },
+      { key: 'auto', label: 'Automatable', get: (r) => r.auto,
+        cell: (r) => tag(r.auto === 'yes' ? 'good' : 'warn',
+          r.auto === 'yes' ? 'in use' : r.auto === 'gone' ? 'site unreachable' : 'no public API') },
+      { key: 'instead', label: 'What BioMoleX does', get: (r) => r.instead },
+    ],
+    rows: [
+      { service: 'SwissADME', for: 'ADME profile, BOILED-Egg', auto: 'no', instead: 'computes the published rules itself and links out with the SMILES prefilled' },
+      { service: 'ProTox 3.0', for: 'LD50, toxicity class', auto: 'no', instead: `matches ${ALERTS.length} substructure patterns; never invents an LD50` },
+      { service: 'ADMETlab 3.0', for: 'learned ADMET endpoints', auto: 'no', instead: 'links out; browser calls are blocked by CORS' },
+      { service: 'IBFI', for: 'Indonesian plant index', auto: 'gone', instead: 'the referenced page returns 404; plant lookups go to KNApSAcK and COCONUT instead' },
+      { service: 'ChEMBL', for: 'training measurements', auto: 'yes', instead: `${int(d.n_raw_rows ?? 2323)} rows processed into the model running on this page` },
+    ],
+    sort: { key: 'service', dir: 1 },
+  });
 }
 
 boot();

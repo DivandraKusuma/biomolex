@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
 """
-01_prepare_data.py — membersihkan hasil unduhan ChEMBL menjadi data latih
+01_prepare_data.py — turn a ChEMBL download into training data
 ==========================================================================
 
-Berkas `IC50s_ChEMBL.csv` yang diunduh dari situs ChEMBL memakai format ekspor
-web: pemisah titik koma, semua nilai diapit tanda kutip, dan nama kolom versi
-manusia ("Molecule ChEMBL ID", "Smiles", ...). Skrip ini mengubahnya menjadi
-skema yang dipakai notebook penelitian, lalu menjalankan seluruh langkah
-pembersihan dan standarisasi.
+`IC50s_ChEMBL.csv`, as downloaded from the ChEMBL website, comes in the web
+export format: semicolon-separated, every value quoted, and human-readable
+column names ("Molecule ChEMBL ID", "Smiles", ...). This script converts it
+to the schema the research notebooks use, then runs every cleaning and
+standardisation step.
 
-Jalankan:
+Run:
     python tools/01_prepare_data.py
 
-Keluaran di folder data/:
-    SGLT2_cleaned.csv          senyawa unik + pIC50 (data latih utama)
-    SGLT2_excluded.csv         baris yang dibuang beserta alasannya
-    SGLT2_scaffold_groups.csv  kerangka Bemis-Murcko + pembagian train/test
-    SGLT2_cv_folds.csv         pembagian 5 fold untuk validasi silang
-    SGLT2_training.csv         subset data latih
-    SGLT2_testing.csv          subset data uji
+Written to data/:
+    SGLT2_cleaned.csv          unique compounds + pIC50 (the main training set)
+    SGLT2_excluded.csv         every dropped row, with the reason it was dropped
+    SGLT2_scaffold_groups.csv  Bemis-Murcko scaffolds + the train/test assignment
+    SGLT2_cv_folds.csv         the five cross-validation folds
+    SGLT2_training.csv         the training subset
+    SGLT2_testing.csv          the test subset
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ N_FOLDS = 5
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
 
-# Nama kolom ekspor web ChEMBL -> nama kolom yang dipakai notebook
+# ChEMBL web-export column names -> the names the notebooks use
 COLUMN_MAP = {
     "Molecule ChEMBL ID": "molecule_chembl_id",
     "Molecule Name": "molecule_name",
@@ -65,29 +65,29 @@ COLUMN_MAP = {
 
 
 def load_chembl(path: Path) -> pd.DataFrame:
-    """Baca ekspor ChEMBL apa adanya, lalu seragamkan nama dan tipe kolom."""
+    """Read the ChEMBL export as it stands, then normalise column names and types."""
     if not path.exists():
-        sys.exit(f"[GAGAL] Tidak menemukan {path}\n"
-                 f"        Unduh data dari https://www.ebi.ac.uk/chembl/explore/target/CHEMBL3884\n"
+        sys.exit(f"[FAILED] Could not find {path}\n"
+                 f"        Download it from https://www.ebi.ac.uk/chembl/explore/target/CHEMBL3884\n"
                  f"        (tab Activities -> filter IC50 -> tombol Download CSV) dan simpan di sana.")
 
-    # Ekspor web memakai ';'. Berkas versi lama memakai ','. Keduanya didukung.
+    # The web export uses ';'. Older files use ','. Both are accepted.
     with path.open("r", encoding="utf-8", errors="replace") as fh:
         header = fh.readline()
     sep = ";" if header.count(";") > header.count(",") else ","
     df = pd.read_csv(path, sep=sep, low_memory=False)
-    print(f"[1/6] Dibaca {len(df):,} baris dari {path.name} (pemisah '{sep}')")
+    print(f"[1/6] Read {len(df):,} rows from {path.name} (separator '{sep}')")
 
     if "Smiles" in df.columns:
         df = df.rename(columns=COLUMN_MAP)
-        print("      Format ekspor web ChEMBL terdeteksi, nama kolom diseragamkan.")
+        print("      ChEMBL web export detected; column names normalised.")
 
     required = ["molecule_chembl_id", "canonical_smiles", "standard_relation",
                 "standard_value", "standard_units"]
     missing = [c for c in required if c not in df.columns]
     if missing:
-        sys.exit(f"[GAGAL] Kolom wajib tidak ada: {missing}\n"
-                 f"        Kolom yang terbaca: {list(df.columns)[:15]} ...")
+        sys.exit(f"[FAILED] Required columns missing: {missing}\n"
+                 f"        Columns read: {list(df.columns)[:15]} ...")
 
     # Ekspor web menulis relasi sebagai "'='" — tanda kutip tunggalnya dibuang.
     df["standard_relation"] = (df["standard_relation"].astype(str)
@@ -107,7 +107,7 @@ def load_chembl(path: Path) -> pd.DataFrame:
 
 
 def clean(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Saringan berurutan; setiap baris yang dibuang dicatat alasannya."""
+    """Filters applied in order; every dropped row is recorded with its reason."""
     excluded = []
 
     def drop(mask_bad: pd.Series, reason: str) -> pd.DataFrame:
@@ -120,13 +120,13 @@ def clean(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         return df
 
     print("[2/6] Pembersihan data")
-    drop(df.standard_relation.ne("="), "relasi bukan '=' (nilai < atau > / kosong)")
-    drop(df.standard_units.ne("nM"), "satuan bukan nM / kosong")
-    drop(df.standard_value.isna() | (df.standard_value <= 0), "nilai kosong atau <= 0")
-    drop(df.target_organism.ne("Homo sapiens"), "bukan SGLT2 manusia")
-    drop(df.data_validity_comment.notna(), "ada data_validity_comment dari ChEMBL")
+    drop(df.standard_relation.ne("="), "relation is not '=' (a < or > value, or blank)")
+    drop(df.standard_units.ne("nM"), "units are not nM, or blank")
+    drop(df.standard_value.isna() | (df.standard_value <= 0), "value blank or <= 0")
+    drop(df.target_organism.ne("Homo sapiens"), "not human SGLT2")
+    drop(df.data_validity_comment.notna(), "carries a ChEMBL data_validity_comment")
     drop(df.potential_duplicate.eq(1), "potential_duplicate = 1")
-    drop(df.canonical_smiles.isna() | df.canonical_smiles.astype(str).eq(""), "SMILES kosong")
+    drop(df.canonical_smiles.isna() | df.canonical_smiles.astype(str).eq(""), "SMILES blank")
     return df, (pd.concat(excluded, ignore_index=True) if excluded else pd.DataFrame())
 
 
@@ -150,7 +150,7 @@ def standardize(smi: str):
 
 
 def scaffold_split(scaffolds: pd.Series, test_fraction=TEST_FRACTION, seed=SEED):
-    """Pembagian Bemis-Murcko: kerangka yang sama tidak boleh ada di dua sisi."""
+    """Bemis-Murcko split: one scaffold may never appear on both sides."""
     groups = pd.Series(range(len(scaffolds))).groupby(scaffolds.values).apply(list)
     n_test_target = test_fraction * len(scaffolds)
     big = [g for g in groups if len(g) > n_test_target / 2]
@@ -170,17 +170,17 @@ def main() -> None:
     n_raw = len(raw)
     df, excluded = clean(raw)
 
-    print("[3/6] Standarisasi struktur dengan RDKit ...")
+    print("[3/6] Standardising structures with RDKit ...")
     std = df.canonical_smiles.astype(str).apply(standardize)
     df["smiles_std"] = std.str[0]
     df["inchikey"] = std.str[1]
     bad = df.smiles_std.isna()
     if bad.any():
         drop_rows = df[bad].copy()
-        drop_rows["exclusion_reason"] = "SMILES tidak valid / gagal distandarisasi"
+        drop_rows["exclusion_reason"] = "SMILES invalid, or standardisation failed"
         excluded = pd.concat([excluded, drop_rows], ignore_index=True)
         df = df[~bad].copy()
-    print(f"      {len(df):,} pengukuran lolos standarisasi ({bad.sum()} gagal)")
+    print(f"      {len(df):,} measurements survived standardisation ({bad.sum()} failed)")
 
     print("[4/6] Agregasi pengukuran ganda (median per InChIKey)")
     df["pIC50"] = 9 - np.log10(df.standard_value)
@@ -195,10 +195,10 @@ def main() -> None:
              .reset_index())
     agg["IC50_nM"] = 10 ** (9 - agg.pIC50)
     agg["high_variance"] = agg.pIC50_std.fillna(0) > 1.0
-    print(f"      {len(df):,} pengukuran -> {len(agg):,} senyawa unik")
-    print(f"      Punya >1 pengukuran: {(agg.n_measurements > 1).sum()} | variasi tinggi: {agg.high_variance.sum()}")
+    print(f"      {len(df):,} measurements -> {len(agg):,} unique compounds")
+    print(f"      With >1 measurement: {(agg.n_measurements > 1).sum()} | high spread: {agg.high_variance.sum()}")
 
-    print("[5/6] Kerangka Bemis-Murcko dan pembagian data")
+    print("[5/6] Bemis-Murcko scaffolds and the train/test split")
     agg["scaffold"] = agg.smiles.apply(
         lambda s: MurckoScaffold.MurckoScaffoldSmiles(mol=Chem.MolFromSmiles(s), includeChirality=False))
     tr, te = scaffold_split(agg.scaffold)
@@ -214,7 +214,7 @@ def main() -> None:
     folds = np.empty(len(tr), dtype=int)
     for k, (_, b) in enumerate(GroupKFold(n_splits=N_FOLDS).split(np.zeros(len(tr)), groups=g_tr), 1):
         folds[b] = k
-    print(f"      Ukuran tiap fold validasi: {[int((folds == k).sum()) for k in range(1, N_FOLDS + 1)]}")
+    print(f"      Validation fold sizes: {[int((folds == k).sum()) for k in range(1, N_FOLDS + 1)]}")
 
     print("[6/6] Menyimpan berkas")
     agg.to_csv(DATA / "SGLT2_cleaned.csv", index=False)
@@ -229,8 +229,8 @@ def main() -> None:
                  "SGLT2_cv_folds.csv", "SGLT2_training.csv", "SGLT2_testing.csv"]:
         print(f"      -> data/{name}")
 
-    print(f"\nRINGKASAN: {n_raw:,} baris mentah -> {len(agg):,} senyawa unik siap latih.")
-    print("Lanjutkan dengan:  python tools/02_train_model.py")
+    print(f"\nSUMMARY: {n_raw:,} raw rows -> {len(agg):,} unique compounds ready for training.")
+    print("Next:  python tools/02_train_model.py")
 
 
 if __name__ == "__main__":

@@ -1,15 +1,15 @@
 /**
- * plants.js — pencarian sumber tumbuhan (pengganti lokal untuk IBFI)
+ * plants.js, plant-source lookup, a local stand-in for IBFI
  *
- * IBFI belum menyediakan API publik yang dapat dipanggil langsung dari browser,
- * sehingga aplikasi memakai indeks lokal `data/plants_id.json` (kurasi literatur
- * fitokimia) dan selalu menyediakan tautan untuk verifikasi manual ke IBFI.
+ * IBFI publishes no API a browser can call, and the page it referenced now returns
+ * 404, so the app carries a local index, `data/plants_id.json`, curated from the
+ * phytochemistry literature, and links out to KNApSAcK and COCONUT for verification.
  *
- * Status hasil dibedakan dengan jelas, sesuai permintaan brief bagian 5d:
- *   found         : senyawa ada di indeks
+ * The result states its own status plainly, as section 5d of the brief asks:
+ *   found         : the compound is in the index
  *   skeleton      : kerangka struktur cocok, stereokimia berbeda
- *   not_in_index  : tidak ada di indeks lokal (BUKAN berarti tidak ada di alam)
- *   no_key        : InChIKey gagal dihitung sehingga pencarian tidak dapat dilakukan
+ *   not_in_index  : absent from the local index, which does NOT mean absent from nature
+ *   no_key        : the InChIKey could not be computed, so no lookup was possible
  */
 
 export class PlantIndex {
@@ -17,74 +17,32 @@ export class PlantIndex {
     this.meta = payload.meta || {};
     this.entries = payload.entries || {};
     this.skeletons = payload.skeleton_index || {};
-    this.ibfiEntries = {};
-    this.ibfiSkeletons = {};
     this.custom = false;
   }
 
   static async load(url = 'data/plants_id.json') {
     const res = await fetch(url, { cache: 'no-cache' });
-    if (!res.ok) throw new Error(`Tidak dapat memuat ${url}`);
+    if (!res.ok) throw new Error(`Could not load ${url}`);
     return new PlantIndex(await res.json());
   }
 
-  attachIbfi(payload) {
-    if (!payload) return this;
-    this.ibfiEntries = payload.entries || {};
-    this.ibfiSkeletons = payload.skeleton_index || {};
-    return this;
-  }
-
   get size() { return Object.keys(this.entries).length; }
-
-  get ibfiSize() { return Object.keys(this.ibfiEntries).length; }
 
   get speciesCount() {
     return new Set(Object.values(this.entries).flatMap((e) => e.plants.map((p) => p.species))).size;
   }
 
-  _lookupIbfi(inchikey) {
-    if (!inchikey) return null;
-    let rec = this.ibfiEntries[inchikey];
-    let matchType = 'exact';
-    let matchedKey = inchikey;
-    if (!rec) {
-      const skel = inchikey.split('-')[0];
-      matchedKey = this.ibfiSkeletons[skel];
-      rec = matchedKey ? this.ibfiEntries[matchedKey] : null;
-      matchType = 'skeleton';
-    }
-    if (!rec) return null;
-    const [id, name, speciesCount, npClass] = rec;
-    return {
-      id,
-      name,
-      inchikey: matchedKey,
-      match_type: matchType,
-      species_count: speciesCount || 0,
-      np_class: npClass || '',
-      url: `https://ibfi.ibios.org/compounds/${id}`,
-    };
-  }
-
   lookup(inchikey) {
     if (!inchikey) return { status: 'no_key' };
-    const ibfi = this._lookupIbfi(inchikey);
-    if (this.entries[inchikey]) return { status: 'found', record: this.entries[inchikey], ibfi };
+    if (this.entries[inchikey]) return { status: 'found', record: this.entries[inchikey] };
     const skel = inchikey.split('-')[0];
     if (this.skeletons[skel] && this.entries[this.skeletons[skel]]) {
-      return { status: 'skeleton', record: this.entries[this.skeletons[skel]], ibfi };
-    }
-    if (ibfi) {
-      return {
-        status: ibfi.match_type === 'exact' ? 'ibfi_found' : 'ibfi_skeleton',
-        ibfi,
-      };
+      return { status: 'skeleton', record: this.entries[this.skeletons[skel]] };
     }
     return { status: 'not_in_index' };
   }
 
-  /** Daftar seluruh spesies Indonesia pada indeks, untuk ringkasan. */
+  /** Every Indonesian species in the index, for the summary line. */
   indonesianSpecies() {
     const map = new Map();
     for (const e of Object.values(this.entries)) {
@@ -99,8 +57,8 @@ export class PlantIndex {
   }
 
   /**
-   * Gantikan indeks dengan hasil pencarian IBFI milik pengguna.
-   * Kolom yang dikenali: inchikey, compound/name, species/plant, local/nama_lokal,
+   * Replace the index with the user's own plant-source table.
+   * Recognised columns: inchikey, compound/name, species/plant, local/nama_lokal,
    * part/bagian, reference/referensi.
    */
   replaceFromRows(rows) {
@@ -151,10 +109,8 @@ export class PlantIndex {
 }
 
 export const STATUS_TEXT = {
-  found: { label: 'Ditemukan di indeks', tone: 'good', icon: '✓' },
-  skeleton: { label: 'Kerangka cocok (stereokimia berbeda)', tone: 'warning', icon: '≈' },
-  ibfi_found: { label: 'Tercatat di indeks IBFI', tone: 'good', icon: '✓' },
-  ibfi_skeleton: { label: 'Kerangka cocok di indeks IBFI', tone: 'warning', icon: '≈' },
-  not_in_index: { label: 'Tidak ada di indeks lokal', tone: 'neutral', icon: '–' },
-  no_key: { label: 'InChIKey gagal dihitung — pencarian tidak dapat dilakukan', tone: 'serious', icon: '!' },
+  found: { label: 'Found in index', tone: 'good', icon: '+' },
+  skeleton: { label: 'Skeleton match, different stereochemistry', tone: 'warn', icon: '~' },
+  not_in_index: { label: 'Not in the local index', tone: 'neutral', icon: '-' },
+  no_key: { label: 'InChIKey unavailable, lookup not possible', tone: 'bad', icon: '!' },
 };

@@ -2,13 +2,20 @@
   "name": "biomolex",
   "version": "1.0.0",
   "private": true,
-  "description": "BioMoleX — prediksi penghambat SGLT2, profil ADMET, dan sumber tumbuhan Indonesia. Situs statis, tanpa tahap build.",
+  "description": "BioMoleX \u2014 SGLT2 inhibitor prediction, ADMET profiling, and plant-source lookup. A static site, no build step.",
   "scripts": {
     "dev": "npx --yes serve . -l 3000",
     "start": "npx --yes serve . -l 3000",
-    "server": "python server.py",
     "test": "node tools/selftest.mjs"
   },
-  "keywords": ["SGLT2", "QSAR", "ADMET", "RDKit", "kemoinformatika", "bahan alam", "media pembelajaran"],
+  "keywords": [
+    "SGLT2",
+    "QSAR",
+    "ADMET",
+    "RDKit",
+    "cheminformatics",
+    "natural-products",
+    "applicability-domain"
+  ],
   "license": "MIT"
 }

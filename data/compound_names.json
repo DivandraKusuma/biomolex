@@ -1,0 +1,261 @@
+{
+ "meta": {
+  "source": "ChEMBL molecule names and max development phase, taken from IC50s_ChEMBL.csv",
+  "n": 33,
+  "n_in_training": 30
+ },
+ "compounds": {
+  "CHEMBL245067": {
+   "name": "Phlorizin",
+   "status": null,
+   "pIC50": 7.326,
+   "IC50_nM": 47.19,
+   "inchikey": "IOUVKUPGCMBWBT-QNDFHXLGSA-N",
+   "smiles": "O=C(CCc1ccc(O)cc1)c1c(O)cc(O)cc1O[C@@H]1O[C@H](CO)[C@@H](O)[C@H](O)[C@H]1O"
+  },
+  "CHEMBL1093423": {
+   "name": "Luseogliflozin",
+   "status": "Phase 2 trial",
+   "pIC50": 8.646,
+   "IC50_nM": 2.26,
+   "inchikey": "WHSOLWOTCHFFBK-ZQGJOIPISA-N",
+   "smiles": "CCOc1ccc(Cc2cc([C@@H]3S[C@H](CO)[C@@H](O)[C@H](O)[C@H]3O)c(OC)cc2C)cc1"
+  },
+  "CHEMBL1808388": {
+   "name": "Bexagliflozin",
+   "status": "Approved drug",
+   "pIC50": 8.669,
+   "IC50_nM": 2.14,
+   "inchikey": "BTCRKOKVYTVOLU-SJSRKZJXSA-N",
+   "smiles": "OC[C@H]1O[C@@H](c2ccc(Cl)c(Cc3ccc(OCCOC4CC4)cc3)c2)[C@H](O)[C@@H](O)[C@@H]1O"
+  },
+  "CHEMBL429910": {
+   "name": "Dapagliflozin",
+   "status": "Approved drug",
+   "pIC50": 8.722,
+   "IC50_nM": 1.9,
+   "inchikey": "JVHXJTBJCFBINQ-ADAARDCZSA-N",
+   "smiles": "CCOc1ccc(Cc2cc([C@@H]3O[C@H](CO)[C@@H](O)[C@H](O)[C@H]3O)ccc2Cl)cc1"
+  },
+  "CHEMBL450044": {
+   "name": "Sergliflozin Etabonate",
+   "status": "Phase 2 trial",
+   "pIC50": 7.355,
+   "IC50_nM": 44.16,
+   "inchikey": "QLXKHBNJTPICNF-QMCAAQAGSA-N",
+   "smiles": "CCOC(=O)OC[C@H]1O[C@@H](Oc2ccccc2Cc2ccc(OC)cc2)[C@H](O)[C@@H](O)[C@@H]1O"
+  },
+  "CHEMBL129371": {
+   "name": "2',4',6-Trihydroxychalcone",
+   "status": null,
+   "pIC50": 4.478,
+   "IC50_nM": 33300.0,
+   "inchikey": "LOYXTWZXLWHMBX-VOTSOKGWSA-N",
+   "smiles": "O=C(/C=C/c1ccccc1)c1c(O)cc(O)cc1O"
+  },
+  "CHEMBL2048484": {
+   "name": "Canagliflozin Anhydrous",
+   "status": "Approved drug",
+   "pIC50": 8.488,
+   "IC50_nM": 3.25,
+   "inchikey": "XTNGUQKDFGDXSJ-ZXGKGEBGSA-N",
+   "smiles": "Cc1ccc([C@@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)cc1Cc1ccc(-c2ccc(F)cc2)s1"
+  },
+  "CHEMBL1770248": {
+   "name": "Ertugliflozin",
+   "status": "Approved drug",
+   "pIC50": 8.838,
+   "IC50_nM": 1.45,
+   "inchikey": "MCIACXAZCBVDEE-CUUWFGFTSA-N",
+   "smiles": "CCOc1ccc(Cc2cc([C@]34OC[C@](CO)(O3)[C@@H](O)[C@H](O)[C@H]4O)ccc2Cl)cc1"
+  },
+  "CHEMBL3039507": {
+   "name": "Sotagliflozin",
+   "status": "Approved drug",
+   "pIC50": 8.824,
+   "IC50_nM": 1.5,
+   "inchikey": "QKDRXGFQVGOQKS-CRSSMBPESA-N",
+   "smiles": "CCOc1ccc(Cc2cc([C@@H]3O[C@H](SC)[C@@H](O)[C@H](O)[C@H]3O)ccc2Cl)cc1"
+  },
+  "CHEMBL540945": {
+   "name": "Alstiphyllanine D",
+   "status": null,
+   "pIC50": 5.699,
+   "IC50_nM": 2000.0,
+   "inchikey": "JIGZBLWURVFVNC-MPYFAWNJSA-N",
+   "smiles": "C/C=C1/CN2[C@@H]3C[C@@]45c6cc(OC)ccc6N(C)[C@]4(O3)[C@@H]2C[C@@H]1[C@@]5(COC(=O)c1cc(OC)c(OC)c(OC)c1)C(=O)OC"
+  },
+  "CHEMBL2107830": {
+   "name": "Empagliflozin",
+   "status": "Approved drug",
+   "pIC50": 8.509,
+   "IC50_nM": 3.1,
+   "inchikey": "OBWASQILIWPZMG-QZMOQZSNSA-N",
+   "smiles": "OC[C@H]1O[C@@H](c2ccc(Cl)c(Cc3ccc(O[C@H]4CCOC4)cc3)c2)[C@H](O)[C@@H](O)[C@@H]1O"
+  },
+  "CHEMBL2110731": {
+   "name": "Tofogliflozin Anhydrous",
+   "status": "Approved drug"
+  },
+  "CHEMBL243796": {
+   "name": "Kurarinone",
+   "status": null,
+   "pIC50": 5.77,
+   "IC50_nM": 1700.0,
+   "inchikey": "LTTQKYMNTNISSZ-KESSSICBSA-N",
+   "smiles": "C=C(C)C(CC=C(C)C)Cc1c(O)cc(OC)c2c1O[C@H](c1ccc(O)cc1O)CC2=O"
+  },
+  "CHEMBL2018096": {
+   "name": "Ipragliflozin",
+   "status": "Approved drug",
+   "pIC50": 8.103,
+   "IC50_nM": 7.88,
+   "inchikey": "AHFWIQIYAXSLBA-RQXATKFSSA-N",
+   "smiles": "OC[C@H]1O[C@@H](c2ccc(F)c(Cc3cc4ccccc4s3)c2)[C@H](O)[C@@H](O)[C@@H]1O"
+  },
+  "CHEMBL1097934": {
+   "name": "Noidesol A",
+   "status": null
+  },
+  "CHEMBL334384": {
+   "name": "4-Fluoro-2',4',6'-Trihydroxychalcone",
+   "status": null,
+   "pIC50": 4.287,
+   "IC50_nM": 51700.0,
+   "inchikey": "SHTJJLRPHGCOGK-ZZXKWVIFSA-N",
+   "smiles": "O=C(/C=C/c1ccc(F)cc1)c1c(O)cc(O)cc1O"
+  },
+  "CHEMBL2397450": {
+   "name": "Ym-543 Free Acid",
+   "status": "Phase 2 trial",
+   "pIC50": 8.051,
+   "IC50_nM": 8.9,
+   "inchikey": "AGJJCLBOHJQGFA-ZQGJOIPISA-N",
+   "smiles": "OC[C@H]1O[C@@H](c2cc(Cc3cc4cccccc-4c3)ccc2O)[C@H](O)[C@@H](O)[C@@H]1O"
+  },
+  "CHEMBL45068": {
+   "name": "Phloretin",
+   "status": null,
+   "pIC50": 4.738,
+   "IC50_nM": 18300.0,
+   "inchikey": "VGEREEWJJVICBM-UHFFFAOYSA-N",
+   "smiles": "O=C(CCc1ccc(O)cc1)c1c(O)cc(O)cc1O"
+  },
+  "CHEMBL1097907": {
+   "name": "Gneyulin A",
+   "status": null,
+   "pIC50": 4.602,
+   "IC50_nM": 25000.0,
+   "inchikey": "ICXRYDWDNDYFEC-LUJHVKMYSA-N",
+   "smiles": "Oc1cc(O)cc([C@@H]2c3cc([C@@H]4Oc5cc(/C=C/c6ccc(O)cc6O)cc(O)c5[C@H]4c4cc(O)cc(O)c4)c(O)cc3O[C@H]2c2ccc(O)cc2O)c1"
+  },
+  "CHEMBL592521": {
+   "name": "Alstiphyllanine F",
+   "status": null,
+   "pIC50": 4.398,
+   "IC50_nM": 40000.0,
+   "inchikey": "JIBNKPQBEIZZCU-DYWXBFQLSA-N",
+   "smiles": "C/C=C1/CN2[C@@H]3C[C@@]45c6cc(OC)ccc6N[C@]4(O3)[C@@H]2C[C@@H]1[C@@]5(COC(=O)c1cc(OC)c(OC)c(OC)c1)C(=O)OC"
+  },
+  "CHEMBL1095585": {
+   "name": "Noidesol B",
+   "status": null
+  },
+  "CHEMBL270766": {
+   "name": "Sergliflozin A",
+   "status": null,
+   "pIC50": 8.204,
+   "IC50_nM": 6.25,
+   "inchikey": "HFLCZNNDZKKXCS-OUUBHVDSSA-N",
+   "smiles": "COc1ccc(Cc2ccccc2O[C@@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)cc1"
+  },
+  "CHEMBL2028665": {
+   "name": "Remogliflozin Etabonate",
+   "status": "Phase 2 trial",
+   "pIC50": 5.597,
+   "IC50_nM": 2530.0,
+   "inchikey": "UAOCLDQAQNNEAX-ABMICEGHSA-N",
+   "smiles": "CCOC(=O)OC[C@H]1O[C@@H](Oc2nn(C(C)C)c(C)c2Cc2ccc(OC(C)C)cc2)[C@H](O)[C@@H](O)[C@@H]1O"
+  },
+  "CHEMBL131703": {
+   "name": "4-Bromo-2',4',6'-Trihydroxychalcone",
+   "status": null,
+   "pIC50": 4.629,
+   "IC50_nM": 23500.0,
+   "inchikey": "HYJYMZIVFPTMAO-ZZXKWVIFSA-N",
+   "smiles": "O=C(/C=C/c1ccc(Br)cc1)c1c(O)cc(O)cc1O"
+  },
+  "CHEMBL3958686": {
+   "name": "Remogliflozin",
+   "status": "Withdrawn",
+   "pIC50": 7.084,
+   "IC50_nM": 82.4,
+   "inchikey": "GSINGUMRKGRYJP-VZWAGXQNSA-N",
+   "smiles": "Cc1c(Cc2ccc(OC(C)C)cc2)c(O[C@@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)nn1C(C)C"
+  },
+  "CHEMBL3703921": {
+   "name": "Enavogliflozin",
+   "status": "Phase 3 trial",
+   "pIC50": 9.334,
+   "IC50_nM": 0.46,
+   "inchikey": "KORCWPOBTZTAFI-YVTYUBGGSA-N",
+   "smiles": "OC[C@H]1O[C@@H](c2cc(Cc3ccc(C4CC4)cc3)c(Cl)c3c2CCO3)[C@H](O)[C@@H](O)[C@@H]1O"
+  },
+  "CHEMBL4297431": {
+   "name": "Henagliflozin",
+   "status": "Phase 3 trial",
+   "pIC50": 8.623,
+   "IC50_nM": 2.38,
+   "inchikey": "HYTPDMFFHVZBOR-VNXMGFANSA-N",
+   "smiles": "CCOc1ccc(Cc2cc([C@@]34OC[C@@](CO)(O3)[C@@H](O)[C@H](O)[C@H]4O)ccc2Cl)cc1F"
+  },
+  "CHEMBL1097908": {
+   "name": "Gneyulin B",
+   "status": null,
+   "pIC50": 4.745,
+   "IC50_nM": 18000.0,
+   "inchikey": "HGGUGLARKRGHTC-IASBXJNJSA-N",
+   "smiles": "Oc1cc(O)cc([C@@H]2c3cc([C@@H]4Oc5cc(-c6cc7ccc(O)cc7o6)cc(O)c5[C@H]4c4cc(O)cc(O)c4)c(O)cc3O[C@H]2c2ccc(O)cc2O)c1"
+  },
+  "CHEMBL592477": {
+   "name": "Alstiphyllanine E",
+   "status": null,
+   "pIC50": 4.398,
+   "IC50_nM": 40000.0,
+   "inchikey": "NPAPHJSGCRCHBM-UMLFCLJTSA-N",
+   "smiles": "C/C=C1/CN2[C@@H]3C[C@@]45c6ccccc6N[C@]4(O3)[C@@H]2C[C@@H]1[C@@]5(COC(=O)c1ccc(OC)c(OC)c1)C(=O)OC"
+  },
+  "CHEMBL4297625": {
+   "name": "Licogliflozin",
+   "status": "Phase 2 trial",
+   "pIC50": 9.301,
+   "IC50_nM": 0.5,
+   "inchikey": "XFJAMQQAAMJFGB-ZQGJOIPISA-N",
+   "smiles": "CCc1ccc([C@@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)cc1Cc1ccc2c(c1)OCCO2"
+  },
+  "CHEMBL133588": {
+   "name": "4-Methoxyl-2',4',6'-Trihydroxychalcone",
+   "status": null,
+   "pIC50": 4.74,
+   "IC50_nM": 18200.0,
+   "inchikey": "DGUBZDXYXXUHTJ-QPJJXVBHSA-N",
+   "smiles": "COc1ccc(/C=C/C(=O)c2c(O)cc(O)cc2O)cc1"
+  },
+  "CHEMBL243148": {
+   "name": "Sophoraflavanone G",
+   "status": null,
+   "pIC50": 5.387,
+   "IC50_nM": 4100.0,
+   "inchikey": "XRYVAQQLDYTHCL-CMJOXMDJSA-N",
+   "smiles": "C=C(C)[C@H](CC=C(C)C)Cc1c(O)cc(O)c2c1O[C@H](c1ccc(O)cc1O)CC2=O"
+  },
+  "CHEMBL2105711": {
+   "name": "Tofogliflozin",
+   "status": "Approved drug",
+   "pIC50": 8.538,
+   "IC50_nM": 2.9,
+   "inchikey": "VWVKUNOPTJGDOB-BDHVOXNPSA-N",
+   "smiles": "CCc1ccc(Cc2ccc3c(c2)[C@]2(OC3)O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)cc1"
+  }
+ }
+}

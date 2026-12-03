@@ -1,68 +1,167 @@
 <!DOCTYPE html>
-<html lang="id" data-theme="light">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BioMoleX — Kenali Potensi Obat dari Struktur Molekul</title>
-<meta name="description" content="BioMoleX memprediksi kekuatan senyawa sebagai penghambat SGLT2 dari struktur molekulnya, lengkap dengan profil keamanan dan asal tumbuhan Indonesia.">
-<meta name="theme-color" content="#6D45E8">
+<title>BioMoleX &middot; SGLT2 affinity from a SMILES string</title>
+<meta name="description" content="Paste a SMILES string and read a predicted SGLT2 IC50 with its interval, applicability domain, drug-likeness and alerts. From 1,284 ChEMBL compounds.">
+<meta name="theme-color" content="#EDE9DF" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121009" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
+<link rel="preload" href="assets/fonts/plex-sans-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/newsreader-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/plex-mono-600.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="assets/css/app.css">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%236D45E8'/><circle cx='32' cy='34' r='9' fill='white'/><circle cx='68' cy='34' r='9' fill='white'/><circle cx='50' cy='66' r='11' fill='white'/><path d='M32 34 L50 66 L68 34' stroke='white' stroke-width='7' fill='none' stroke-linejoin='round'/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23EDE9DF'/><rect x='4.5' y='4.5' width='23' height='23' fill='none' stroke='%2317140E' stroke-width='1.5'/><path d='M4.5 22h23' stroke='%2317140E' stroke-width='1.5'/><path d='M9 22v-4M14 22v-7M19 22v-3' stroke='%2317140E' stroke-width='1.5'/><path d='M24 22V9' stroke='%23B52D16' stroke-width='2'/></svg>">
+<meta property="og:title" content="BioMoleX &middot; SGLT2 affinity prediction">
+<meta property="og:description" content="Every prediction read against phlorizin and dapagliflozin, with its applicability domain stated and its figure legend written out.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://biomolex.vercel.app/">
+<meta property="og:image" content="https://biomolex.vercel.app/assets/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://biomolex.vercel.app/assets/img/og.png">
+<link rel="canonical" href="https://biomolex.vercel.app/">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "BioMoleX",
+  "url": "https://biomolex.vercel.app/",
+  "applicationCategory": "ScienceApplication",
+  "operatingSystem": "Any browser",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "description": "Predicts SGLT2 inhibitor affinity from a SMILES string, with the applicability domain, drug-likeness rules, structural alerts and reported plant sources.",
+  "softwareHelp": "https://biomolex.vercel.app/?view=model"
+}
+</script>
 </head>
 <body>
 
+<a class="skip" href="#main">Skip to content</a>
+
+<noscript>
+  <div class="wrap noscript-pane" style="padding:32px 0 0">
+    <div class="callout callout--accent">
+      <div><b>BioMoleX runs its chemistry in your browser, so it needs JavaScript.</b>
+        Nothing is sent to a server: RDKit and the trained model are both downloaded and
+        executed on this machine, which is why the page cannot work without scripts.
+        The figures below describe what it does.</div>
+    </div>
+    <dl class="deflist" style="margin-top:24px;max-width:70ch">
+      <div><dt>What it predicts</dt><dd><span class="u">SGLT2 inhibitor affinity, from a SMILES string</span></dd></div>
+      <div><dt>Training data</dt><dd><span class="v">1,284</span><span class="u">measured ChEMBL compounds</span></dd></div>
+      <div><dt>Held-out performance</dt><dd><span class="v">R&sup2; 0.73</span><span class="u">RMSE 0.61 log units, scaffold split</span></dd></div>
+      <div><dt>Descriptors</dt><dd><span class="v">6,311</span><span class="u">binary, from four fingerprints</span></dd></div>
+      <div><dt>Reference compounds</dt><dd><span class="u">phlorizin 47.2 nM, dapagliflozin 1.90 nM</span></dd></div>
+    </dl>
+    <p class="note" style="margin-top:20px;max-width:70ch">Predictions are computational. They are not
+      assay measurements and are not for clinical use. Source data:
+      <a href="https://www.ebi.ac.uk/chembl/explore/target/CHEMBL3884">ChEMBL CHEMBL3884</a> and
+      <a href="https://coconut.naturalproducts.net/">COCONUT</a>.</p>
+  </div>
+</noscript>
+
 <div class="boot" id="boot">
   <div class="boot__in">
-    <div class="logo__mark" style="width:54px;height:54px;border-radius:17px">
-      <svg viewBox="0 0 24 24" style="width:30px;height:30px">
-        <circle cx="7" cy="8" r="2.6" fill="#fff"/><circle cx="17" cy="8" r="2.6" fill="#fff"/><circle cx="12" cy="16.5" r="3.1" fill="#fff"/>
-        <path d="M7 8 L12 16.5 L17 8" stroke="#fff" stroke-width="2" fill="none" stroke-linejoin="round"/>
-      </svg>
-    </div>
-    <div>
-      <div style="font-size:21px;font-weight:800;letter-spacing:-.03em">BioMole<span style="color:var(--brand)">X</span></div>
-      <div class="muted" id="boot-msg">Menyiapkan mesin kimia…</div>
-    </div>
-    <div class="boot__bar"><i></i></div>
+    <div class="boot__w">BioMole<i>X</i></div>
+    <div class="progress"><i id="boot-bar" style="width:12%"></i></div>
+    <div class="boot__msg" id="boot-msg">starting chemistry engine</div>
   </div>
 </div>
 
-<header class="nav">
-  <div class="nav__in">
-    <a class="logo" href="#beranda">
-      <span class="logo__mark">
-        <svg viewBox="0 0 24 24">
-          <circle cx="7" cy="8" r="2.6" fill="#fff"/><circle cx="17" cy="8" r="2.6" fill="#fff"/><circle cx="12" cy="16.5" r="3.1" fill="#fff"/>
-          <path d="M7 8 L12 16.5 L17 8" stroke="#fff" stroke-width="2" fill="none" stroke-linejoin="round"/>
-        </svg>
-      </span>
-      <span>
-        <span class="logo__name">BioMole<b>X</b></span>
-        <span class="logo__sub">Penjelajah molekul penghambat SGLT2</span>
-      </span>
+<header class="bar">
+  <div class="bar__in">
+    <a class="mark" href="#overview">
+      <span class="mark__w">BioMole<i>X</i></span>
+      <span class="mark__t">SGLT2</span>
     </a>
-    <span class="nav__spacer"></span>
-    <nav class="nav__tabs" id="tabs" role="tablist"></nav>
-    <button class="icon-btn" id="theme" aria-label="Ganti mode terang / gelap" title="Ganti mode terang / gelap"></button>
+    <span class="bar__sp"></span>
+    <nav class="nav" id="nav" role="tablist" aria-label="Sections"></nav>
+    <button class="icon-btn" id="theme" aria-label="Switch to dark theme"></button>
   </div>
 </header>
 
-<main class="shell">
-  <section class="view on" id="v-beranda" role="tabpanel" aria-label="Beranda"></section>
-  <section class="view" id="v-analisis" role="tabpanel" aria-label="Analisis"></section>
-  <section class="view" id="v-jelajah" role="tabpanel" aria-label="Jelajah senyawa alam"></section>
-  <section class="view" id="v-model" role="tabpanel" aria-label="Tentang model"></section>
+<main id="main">
+  <section class="view on" id="v-overview" role="tabpanel" aria-label="Overview">
+    <div class="wrap">
+      <section class="mast">
+        <h1>Every prediction read against two drugs that already work.</h1>
+        <p class="hero__lead">BioMoleX estimates how tightly a compound blocks SGLT2, the kidney
+          transporter that modern diabetes drugs shut down. It learned from <span id="s-n">1,284</span>
+          measured compounds in ChEMBL, and it tells you where that learning runs out.</p>
 
-  <footer class="footer">
-    <p><b>BioMoleX</b> — prototipe media pembelajaran dan penyaringan senyawa untuk penelitian
-      <i>Machine Learning-Assisted Screening of Natural Compounds for SGLT2 Inhibition with
-      Integrated ADMET Profiling and Indonesian Plant Source Identification.</i></p>
-    <p id="foot-meta"></p>
-    <p>Hasil prediksi bersifat komputasi dan tidak menggantikan uji laboratorium.
-       Bukan untuk penggunaan klinis atau diagnosis.</p>
-  </footer>
+        <div class="band">
+          <div><b id="s-n2" class="num">1,284</b><span>Measured compounds</span></div>
+          <div><b id="s-r2" class="num">0.73</b><span>R&sup2; on held-out scaffolds</span></div>
+          <div><b id="s-rmse" class="num">0.61</b><span>RMSE, log units</span></div>
+          <div><b class="num">6,311</b><span>Structural descriptors</span></div>
+        </div>
+
+        <div class="rail" id="hero-rail">
+          <div class="rail__head">
+            <span class="lbl">The scale every result is reported on</span>
+            <span class="fine">two measured drugs are engraved on it</span>
+          </div>
+          <div class="rail__slot"></div>
+        </div>
+
+        <div class="index">
+          <button class="index__row" data-go="analyse" data-mode="single">
+            <span class="index__n num">01</span>
+            <span class="index__t">Analyse a compound</span>
+            <span class="index__d">One SMILES string in. Affinity, applicability domain, drug-likeness, structural alerts and plant sources out, as one figure plate.</span>
+            <span class="index__go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M12.5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></span>
+          </button>
+          <button class="index__row" data-go="analyse" data-mode="batch">
+            <span class="index__n num">02</span>
+            <span class="index__t">Run a batch</span>
+            <span class="index__d">A CSV of structures in, a 26-column result table out, sortable by any column and downloadable.</span>
+            <span class="index__go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M12.5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></span>
+          </button>
+          <button class="index__row" data-go="screening">
+            <span class="index__n num">03</span>
+            <span class="index__t">Screening result</span>
+            <span class="index__d">What came back from scoring a natural product library, including how little of it the model is entitled to speak for.</span>
+            <span class="index__go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M12.5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></span>
+          </button>
+        </div>
+      </section>
+      <div id="overview-rest"></div>
+    </div>
+  </section>
+  <section class="view" id="v-analyse" role="tabpanel" aria-label="Analyse a compound"></section>
+  <section class="view" id="v-screening" role="tabpanel" aria-label="Screening result"></section>
+  <section class="view" id="v-model" role="tabpanel" aria-label="Model"></section>
 </main>
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="footer__grid">
+      <div>
+        <h2>BioMoleX</h2>
+        <p style="max-width:48ch;color:var(--muted)">A structure-to-affinity model for SGLT2 inhibitors, trained on measured ChEMBL data and reported with the domain it is valid over. Computational predictions only. Not assay data, and not for clinical use.</p>
+      </div>
+      <div>
+        <h2>Data</h2>
+        <ul>
+          <li><a href="https://www.ebi.ac.uk/chembl/explore/target/CHEMBL3884" target="_blank" rel="noopener">ChEMBL, SGLT2 (CHEMBL3884)</a></li>
+          <li><a href="https://coconut.naturalproducts.net/" target="_blank" rel="noopener">COCONUT natural products</a></li>
+          <li><a href="http://www.knapsackfamily.com/knapsack_core/top.php" target="_blank" rel="noopener">KNApSAcK species-metabolite</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2>Built with</h2>
+        <ul>
+          <li id="foot-rdkit">RDKit</li>
+          <li id="foot-model">model</li>
+          <li id="foot-built">built</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</footer>
 
 <script type="module" src="assets/js/app.js"></script>
 </body>

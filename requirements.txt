@@ -1,13 +1,18 @@
-# Kebutuhan Python untuk menjalankan backend & melatih ulang model BioMoleX.
+# Kebutuhan Python untuk melatih ulang model BioMoleX.
 # Pasang dengan:  pip install -r requirements.txt
+#
+# Versi di bawah adalah yang dipakai saat model ini dibuat. Versi yang lebih baru
+# umumnya tetap jalan; yang penting rdkit >= 2023.09 agar generator fingerprint
+# baru (rdFingerprintGenerator) tersedia.
 
 rdkit>=2023.09.1
 pandas>=2.0
 numpy>=1.24
 scikit-learn>=1.3
 joblib>=1.3
-flask>=3.0
-gunicorn>=22.0
-requests>=2.31
-xgboost>=2.0
-lightgbm>=4.0
+
+# Opsional — hanya dipakai bila Anda ingin menjalankan ulang notebook penelitian
+# xgboost>=2.0
+# lightgbm>=4.0
+# matplotlib>=3.7
+# seaborn>=0.13

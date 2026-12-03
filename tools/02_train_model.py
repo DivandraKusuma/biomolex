@@ -1,32 +1,33 @@
 #!/usr/bin/env python3
 """
-02_train_model.py — melatih model pIC50 SGLT2 dan mengekspornya untuk web
+02_train_model.py — train the SGLT2 pIC50 model and export it for the web
 ==========================================================================
 
-Melatih konfigurasi pemenang dari Notebook 02: **Multi-FP + MinMax-SVR**
-(C = 3, epsilon = 0,1), lalu mengekspor model ke `data/model.json` supaya dapat
-dijalankan langsung di dalam peramban oleh aplikasi BioMoleX.
+Trains the configuration that won in notebook 02: **Multi-FP + MinMax-SVR**
+(C = 3, epsilon = 0.1), then exports it to `data/model.json` so the BioMoleX
+app can run it inside the browser.
 
-Jalankan setelah 01_prepare_data.py:
+Run it after 01_prepare_data.py:
     python tools/02_train_model.py
 
-Keluaran:
-    data/model.json             model siap jalan di peramban
-    data/test_predictions.json  prediksi vs eksperimen untuk grafik
-    data/metrics.json           seluruh angka validasi
+Written to data/:
+    data/model.json             the model, ready to run in a browser
+    data/test_predictions.json  predicted against measured, for the plot
+    data/metrics.json           every validation number
 
 --------------------------------------------------------------------------
-DUA VARIAN FITUR — KEDUANYA DIUKUR DAN DILAPORKAN
+TWO FEATURE VARIANTS — BOTH MEASURED, BOTH REPORTED
 --------------------------------------------------------------------------
-  notebook : Multi-FP count + chirality  (seperti Notebook 02)
-  web      : Multi-FP biner tanpa chirality
+  notebook : Multi-FP counts with chirality  (as in notebook 02)
+  web      : Multi-FP binary without chirality
 
-RDKit versi WebAssembly di peramban hanya menyediakan fingerprint biner dan
-belum mendukung includeChirality. Varian "web" dibuat khusus agar indeks bit di
-peramban SAMA PERSIS dengan indeks bit di Python — sudah diverifikasi. Dengan
-begitu prediksi di peramban identik dengan prediksi di laptop.
+The WebAssembly build of RDKit offers binary fingerprints only and does not yet
+support includeChirality. The "web" variant exists so that bit indices in the
+browser are EXACTLY the ones Python produced, which has been verified. A
+prediction in the browser is therefore the same prediction as on the laptop.
 
-Skrip mencetak kedua angka supaya selisihnya bisa dilaporkan apa adanya.
+The script prints both sets of numbers, so the gap between them can be reported
+as it is.
 """
 
 from __future__ import annotations
@@ -58,13 +59,13 @@ FP_BLOCKS = [
 ]
 N_FEATURES = sum(b["size"] for b in FP_BLOCKS)  # 6311
 
-# Generator untuk varian WEB (biner, tanpa chirality) — harus cocok dengan chem.js
+# Generators for the WEB variant (binary, no chirality) — must match chem.js
 _WEB = {
     "morgan": rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048, includeChirality=False),
     "ap": rdFingerprintGenerator.GetAtomPairGenerator(fpSize=2048, includeChirality=False),
     "tt": rdFingerprintGenerator.GetTopologicalTorsionGenerator(fpSize=2048, includeChirality=False),
 }
-# Generator untuk varian NOTEBOOK (count, chirality aktif)
+# Generators for the NOTEBOOK variant (counts, chirality on)
 _NB = {
     "morgan": rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048, includeChirality=True),
     "ap": rdFingerprintGenerator.GetAtomPairGenerator(fpSize=2048, includeChirality=True),
@@ -73,7 +74,7 @@ _NB = {
 
 
 def morgan_bits(mol) -> np.ndarray:
-    """Morgan biner 2048 bit — dipakai untuk Tanimoto / applicability domain."""
+    """Binary 2048-bit Morgan, used for Tanimoto and the applicability domain."""
     return _WEB["morgan"].GetFingerprintAsNumPy(mol).astype(np.uint8)
 
 
@@ -98,7 +99,7 @@ def multi_fp_notebook(mol) -> np.ndarray:
 
 
 def minmax_kernel(A: np.ndarray, B: np.ndarray, binary: bool) -> np.ndarray:
-    """Kernel MinMax. Pada vektor biner identik dengan Tanimoto (jalur cepat)."""
+    """The MinMax kernel. On binary vectors it is Tanimoto, via the fast path."""
     A = A.astype(np.float32)
     B = B.astype(np.float32)
     if binary:
@@ -146,7 +147,7 @@ def main() -> None:
     y = cleaned.pIC50.values.astype(float)
     tr = np.where(groups.split == "train")[0]
     te = np.where(groups.split == "test")[0]
-    print(f"[1/6] Data: {len(cleaned)} senyawa | latih {len(tr)} | uji {len(te)}")
+    print(f"[1/6] Data: {len(cleaned)} compounds | train {len(tr)} | test {len(te)}")
 
     mols = [Chem.MolFromSmiles(s) for s in cleaned.smiles]
     print(f"[2/6] Menghitung fingerprint {N_FEATURES} dimensi (dua varian) ...")
@@ -157,7 +158,7 @@ def main() -> None:
     print(f"      nb   {Xn.shape} count  | ({time.time()-t0:.0f} detik)")
 
     # ---------------------------------------------------- validasi silang 5 fold
-    print("[3/6] Validasi silang 5 fold berbasis scaffold (data latih saja)")
+    print("[3/6] Five-fold scaffold cross-validation, on the training data alone")
     cv_rows, oof = [], np.zeros(len(tr))
     for k in range(1, 6):
         va = np.where(folds.cv_fold == k)[0]
@@ -173,8 +174,8 @@ def main() -> None:
     print(f"      rata-rata fold : RMSE {cv_mean['RMSE']:.3f} ± {cv_sd['RMSE']:.3f}")
     print(f"      out-of-fold    : RMSE {cv_pooled['RMSE']:.3f}")
 
-    # --------------------------------------------- evaluasi pada data uji terpisah
-    print("[4/6] Evaluasi pada data uji (scaffold terpisah, seed 42)")
+    # ------------------------------------------------- evaluation on the held-out test set
+    print("[4/6] Evaluating on the test set (disjoint scaffolds, seed 42)")
     m_web = MinMaxSVR(binary=True).fit(Xw[tr], y[tr])
     p_web = m_web.predict(Xw[te])
     s_web = scores(y[te], p_web)
@@ -190,64 +191,64 @@ def main() -> None:
     ci = [round(float(np.percentile(boot, 2.5)), 4), round(float(np.percentile(boot, 97.5)), 4)]
     print(f"      CI 95% RMSE varian web: {ci[0]:.3f} – {ci[1]:.3f}")
 
-    # applicability domain: galat menurut kemiripan ke data latih
+    # applicability domain: error as a function of similarity to the training set
     S = minmax_kernel(B[te], B[tr], binary=True)
     max_sim = S.max(1)
     err = np.abs(p_web - y[te])
     ad_bins = []
-    for lo, hi, label in [(0.0, 0.3, "rendah"), (0.3, 0.5, "sedang"),
-                          (0.5, 0.7, "tinggi"), (0.7, 1.01, "tinggi")]:
+    for lo, hi, label in [(0.0, 0.3, "low"), (0.3, 0.5, "moderate"),
+                          (0.5, 0.7, "high"), (0.7, 1.01, "high")]:
         m = (max_sim >= lo) & (max_sim < hi)
         if m.sum():
-            ad_bins.append({"kepercayaan": label, "rentang": f"{lo:.1f}-{min(hi,1.0):.1f}",
+            ad_bins.append({"confidence": label, "range": f"{lo:.1f}-{min(hi,1.0):.1f}",
                             "n": int(m.sum()), "MAE": round(float(err[m].mean()), 4),
                             "RMSE": round(rmse(y[te][m], p_web[m]), 4)})
     print("      Applicability domain:")
     for b in ad_bins:
-        print(f"        Tanimoto {b['rentang']}  n={b['n']:>3d}  MAE={b['MAE']:.3f}  RMSE={b['RMSE']:.3f}")
+        print(f"        Tanimoto {b['range']}  n={b['n']:>3d}  MAE={b['MAE']:.3f}  RMSE={b['RMSE']:.3f}")
 
-    # Simpangan galat per kategori kepercayaan. Kategori yang tidak terwakili pada
-    # data uji diisi nilai konservatif agar aplikasi tetap menampilkan rentang.
+    # Error spread per confidence band. A band with no test compounds is filled with
+    # a conservative value, so the app still has an interval to show.
     resid_sd = {}
     for b in ad_bins:
-        resid_sd[b["kepercayaan"]] = max(resid_sd.get(b["kepercayaan"], 0), b["RMSE"])
-    resid_sd.setdefault("tinggi", s_web["RMSE"])
-    resid_sd.setdefault("sedang", max(resid_sd["tinggi"] * 1.4, s_web["RMSE"]))
-    resid_sd.setdefault("rendah", max(resid_sd["sedang"] * 1.4, 0.9))
+        resid_sd[b["confidence"]] = max(resid_sd.get(b["confidence"], 0), b["RMSE"])
+    resid_sd.setdefault("high", s_web["RMSE"])
+    resid_sd.setdefault("moderate", max(resid_sd["high"] * 1.4, s_web["RMSE"]))
+    resid_sd.setdefault("low", max(resid_sd["moderate"] * 1.4, 0.9))
 
-    # Rentang ketidakpastian yang lebih halus: RMSE untuk tiap selang kemiripan.
-    # Aplikasi memilih selang yang sesuai dengan kemiripan senyawa yang dianalisis,
-    # sehingga senyawa yang sangat mirip tidak ikut memakai galat senyawa yang jauh.
+    # A finer uncertainty interval: the RMSE of each similarity bin. The app picks the
+    # bin that matches the similarity of the compound being analysed, so a very close
+    # compound is not charged the error of a distant one.
     sd_bins = []
     for lo, hi in [(0.0, 0.3), (0.3, 0.5), (0.5, 0.7), (0.7, 1.01)]:
         m = (max_sim >= lo) & (max_sim < hi)
         sd_bins.append({"lo": lo, "hi": hi, "n": int(m.sum()),
                         "rmse": round(rmse(y[te][m], p_web[m]), 4) if m.sum() >= 5 else None})
-    # selang tanpa cukup data uji diisi nilai konservatif dari selang di bawahnya
+    # a bin without enough test data inherits a conservative value from the bin below
     worst = max([b["rmse"] for b in sd_bins if b["rmse"]] or [s_web["RMSE"]])
     for b in sd_bins:
         if b["rmse"] is None:
             b["rmse"] = round(max(worst, 0.9) if b["lo"] < 0.5 else worst, 4)
             b["estimated"] = True
-    print("      Simpangan galat per selang kemiripan:",
+    print("      Error spread per similarity bin:",
           ", ".join(f"{b['lo']:.1f}-{min(b['hi'],1.0):.1f}={b['rmse']:.2f}" for b in sd_bins))
 
-    # ------------------------------------------- model final pada seluruh senyawa
-    print(f"[5/6] Melatih model final pada seluruh {len(y)} senyawa ...")
+    # ----------------------------------------------- the final model, on every compound
+    print(f"[5/6] Training the final model on all {len(y)} compounds ...")
     final = MinMaxSVR(binary=True).fit(Xw, y)
     sv_idx = np.asarray(final.sv_idx_, dtype=int)
     dual = np.asarray(final.svr_.dual_coef_).ravel().astype(float)
     intercept = float(np.asarray(final.svr_.intercept_).ravel()[0])
-    print(f"      Support vector: {len(sv_idx)} dari {len(y)}")
+    print(f"      Support vectors: {len(sv_idx)} of {len(y)}")
 
-    # rekonstruksi manual harus sama dengan sklearn (inilah yang dijalankan peramban)
+    # the manual reconstruction must agree with sklearn: this is what the browser runs
     manual = minmax_kernel(Xw[te], Xw[sv_idx], True) @ dual + intercept
     delta = float(np.abs(manual - final.predict(Xw[te])).max())
     print(f"      Verifikasi rumus peramban: selisih maksimum {delta:.2e}")
-    assert delta < 1e-5, "Rekonstruksi dual_coef tidak cocok"
+    assert delta < 1e-5, "The dual_coef reconstruction does not match sklearn"
 
     # -------------------------------------------------------------- ekspor berkas
-    print("[6/6] Menyimpan berkas untuk aplikasi web")
+    print("[6/6] Writing the files the web app reads")
     on_bits = lambda row: np.flatnonzero(row).astype(int).tolist()
 
     def label_of(i: int) -> str:
@@ -286,9 +287,9 @@ def main() -> None:
             "applicability_domain": ad_bins,
         },
         "provenance": {
-            "trained_on": f"seluruh {len(y)} senyawa ChEMBL bersih (SGLT2_cleaned.csv)",
+            "trained_on": f"all {len(y)} cleaned ChEMBL compounds (SGLT2_cleaned.csv)",
             "split_for_validation": "Bemis-Murcko scaffold split 80/20, seed 42",
-            "note": "Fingerprint biner tanpa chirality agar indeks bit identik dengan RDKit WebAssembly.",
+            "note": "Binary fingerprints without chirality, so bit indices match RDKit WebAssembly exactly.",
         },
     }
     (DATA / "model.json").write_text(json.dumps(model, separators=(",", ":")), encoding="utf-8")
@@ -314,8 +315,8 @@ def main() -> None:
     (DATA / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     print("      -> data/metrics.json")
 
-    print(f"\nSELESAI dalam {time.time()-t0:.0f} detik. Jalankan aplikasi web dan "
-          f"periksa badge model — seharusnya tertulis \"model asli (n={len(y)})\".")
+    print(f"\nDONE in {time.time()-t0:.0f} seconds. Start the web app and "
+          f"check the model badge: it should read \"trained model (n={len(y)})\".")
 
 
 if __name__ == "__main__":
