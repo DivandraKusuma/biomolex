@@ -84,17 +84,26 @@ glass anywhere in the stylesheet.
 
 | Role | Light | Dark | What it is |
 |---|---|---|---|
-| `--desk` | `#EDE9DF` | `#121009` | the bench the plate lies on |
-| `--plate` | `#FBFAF6` | `#1A1711` | the figure plate itself |
-| `--sunk` | `#E4DFD2` | `#221E16` | wells: code, inputs, zebra rows |
-| `--ink` | `#17140E` | `#F2EEE4` | type and data marks |
-| `--muted` | `#5B5447` | `#A79E8D` | secondary prose |
-| `--faint` | `#665E4F` | `#938A79` | captions, axis ticks |
-| `--rule` | `#D3CCBA` | `#332E24` | the 1px line that replaces every shadow |
-| `--rule-2` | `#BDB49E` | `#46402F` | axes and plate frame |
-| `--accent` | `#B52D16` | `#FF7A55` | the compound being read, and nothing else |
+| `--desk` | `#FFFFFF` | `#0B0B0B` | the page |
+| `--plate` | `#FFFFFF` | `#141414` | the figure plate |
+| `--sunk` | `#F1F1F0` | `#1E1E1E` | wells: code, inputs, hovered rows |
+| `--ink` | `#121212` | `#EDEDED` | type and data marks |
+| `--muted` | `#555555` | `#A3A3A3` | secondary prose |
+| `--faint` | `#5C5C5C` | `#949494` | captions, axis ticks |
+| `--rule` | `#E2E2E1` | `#2A2A2A` | the 1px line that replaces every shadow |
+| `--rule-2` | `#C2C2C0` | `#3D3D3D` | axes and plate frame |
+| `--accent` | `#73306F` | `#C79BD4` | the compound being read, and nothing else |
 
-Every pair passes WCAG AA for text on every surface; the worst is 4.81:1. Checked with the
+The accent is **mauveine**, the first synthetic organic dye, which Perkin pulled out of coal tar
+in 1856 while failing to synthesise quinine. It is a purple with a chemistry story, and it leans
+red rather than blue, which is what keeps it away from the indigo-violet that every template
+reaches for.
+
+In light mode the desk and the plate are the same white: the plate is drawn by its rule, not by
+a tint, which is what a figure on paper actually is. Dark mode is neutral black rather than a
+warm dark, so only the accent carries warmth and it stays the one marked thing on the page.
+
+Every pair passes WCAG AA for text on every surface; the worst is 5.50:1. Checked with the
 dataviz validator's `contrast()`, not by eye.
 
 The old palette carried three accents (purple, amber, green) doing traffic-light duty. They are
@@ -351,3 +360,22 @@ and bought nothing.
 | Reduced motion | nothing hidden, nothing moving |
 | Page weight | 218 KB, of which 180 KB is the five self-hosted font files |
 | Self-test | 44 of 44 passing |
+
+
+## Fourth pass: white, mauveine, and less on screen at once
+
+- **The palette went white and neutral.** Cream and warm dark both carried a tint that the work
+  did not need. Light is `#FFFFFF` for both the desk and the plate, so the plate is drawn by its
+  rule rather than by a tint, which is what a figure on paper is. Dark is neutral black. The
+  worst contrast pair improved from 4.81:1 to 5.50:1.
+- **The accent is mauveine.** Vermilion was replaced with `#73306F`, Perkin's 1856 coal-tar
+  purple. The requirement was a purple that is not the indigo-violet of every AI template; the
+  answer was to take one with a provenance in this app's own subject.
+- **Evidence panels fold.** Panels C to F now open on request, and each summary carries its
+  verdict: "Lipinski passes, 1 of 5 further rule sets", "nothing matched, of 30 patterns". The
+  page still reports everything at a glance; it no longer expands all of it unasked. The three
+  interpretive callouts that repeated those verdicts underneath were deleted.
+- **The 30-row training table folds too.** The overview went from about 5,600px to 3,400px tall
+  without losing a row of content.
+- **The plate frame softened** from a 1px ink border to a hairline, so the page reads closer to a
+  printed page than to a boxed interface.

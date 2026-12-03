@@ -221,6 +221,7 @@ class SortableTable {
       mark();
       scroller.addEventListener('scroll', mark, { passive: true });
       window.addEventListener('resize', mark, { passive: true });
+      this.host.closest('details')?.addEventListener('toggle', mark);
     }
 
     $$('th.sortable', this.host).forEach((th) => {
@@ -505,7 +506,10 @@ function renderOverview() {
             training compounds carry a published name; the rest are research compounds known only by
             identifier. Sort any column. Select a row to analyse it.</p>
         </div>
-        <div class="card" id="named-table"></div>
+        <details class="fold">
+          <summary><span>Show the ${named.length} named compounds</span></summary>
+          <div id="named-table" style="margin-top:20px"></div>
+        </details>
       </section>
     </div>`;
 
@@ -920,7 +924,7 @@ function renderResult() {
     <div class="plate">
 
       <!-- A · affinity and confidence -->
-      <section class="card">
+      <section class="panel">
         <div class="panel__h">
           <span class="panel__l">A</span>
           <h2 class="panel__t">Affinity</h2>
@@ -994,7 +998,7 @@ function renderResult() {
       </section>
 
       <!-- B · structure -->
-      <section class="card">
+      <section class="panel">
         <div class="panel__h">
           <span class="panel__l">B</span>
           <h2 class="panel__t">Structure</h2>
@@ -1031,12 +1035,12 @@ function renderResult() {
       </section>
 
       <!-- C · drug-likeness -->
-      <section class="card">
-        <div class="panel__h">
+      <details class="panel">
+        <summary>
           <span class="panel__l">C</span>
           <h2 class="panel__t">Drug-likeness</h2>
-          <span class="fine">published rules computed here, not a trained ADMET model</span>
-        </div>
+          <span class="panel__v">${admet.lipinski.pass ? 'Lipinski passes' : `Lipinski fails, ${admet.lipinski.violations} violations`}, ${admet.others.passed} of ${admet.others.total} further rule sets</span>
+        </summary>
         <div class="panel__b">
           <div class="split" style="gap:32px;align-items:start">
             <div>
@@ -1071,17 +1075,16 @@ function renderResult() {
             </div>
           </div>
           <div style="margin-top:24px" id="prop-table"></div>
-          <div class="callout" style="margin-top:16px">${icon('info')}<div>${esc(T.admetSummary(admet))}</div></div>
         </div>
-      </section>
+      </details>
 
       <!-- D · structural alerts, on the flat skeleton -->
-      <section class="card">
-        <div class="panel__h">
+      <details class="panel">
+        <summary>
           <span class="panel__l">D</span>
           <h2 class="panel__t">Structural alerts</h2>
-          <span class="fine">${ALERTS.length} substructure patterns from ToxAlerts, Brenk and PAINS</span>
-        </div>
+          <span class="panel__v">${tox.nAlerts ? `${tox.nAlerts} of ${ALERTS.length} patterns matched` : `nothing matched, of ${ALERTS.length} patterns`}</span>
+        </summary>
         <div class="panel__b">
           <div class="tags" style="margin-bottom:20px">
             ${tag(tox.clean ? 'good' : 'warn', `${tox.nAlerts} pattern${tox.nAlerts === 1 ? '' : 's'} matched`)}
@@ -1116,31 +1119,34 @@ function renderResult() {
                 severity. This is a flag for attention, not a probability of toxicity.</p>
             </div>
           </div>
-          <div class="callout" style="margin-top:16px">${icon('info')}<div>${esc(T.toxSummary(tox))}</div></div>
         </div>
-      </section>
+      </details>
 
       <!-- E · plant sources -->
-      <section class="card">
-        <div class="panel__h">
+      <details class="panel">
+        <summary>
           <span class="panel__l">E</span>
           <h2 class="panel__t">Plant sources</h2>
-          <span class="fine">local InChIKey index${S.plants?.custom ? ', replaced with your own data' : ''}</span>
-        </div>
+          <span class="panel__v">${plant?.status === 'found' ? `${plant.record.plants.length} reported source${plant.record.plants.length === 1 ? '' : 's'}` : 'not in the local index'}</span>
+        </summary>
         <div class="panel__b">
           ${plantBlock(plant, parsed)}
+<<<<<<< HEAD
           <div class="callout" style="margin-top:16px">${icon('info')}<div>${plant && !plant.record && plant.ibfi
             ? `Matched in the IBFI database as ${esc(plant.ibfi.name)}${plant.ibfi.np_class ? ` (${esc(plant.ibfi.np_class)})` : ''}, linked to ${int(plant.ibfi.species_count)} plant species${plant.ibfi.live_ok && plant.ibfi.plants?.length ? ` (${plant.ibfi.plants.slice(0, 3).map((p) => esc(p.species)).join(', ')}${plant.ibfi.plants.length > 3 ? ', …' : ''})` : ''}.`
             : T.plantSummary(plant, parsed.inchikey)}</div></div>
+=======
+>>>>>>> ca9fff3 (update project)
         </div>
-      </section>
+      </details>
 
       <!-- F · what to do next -->
-      <section class="card">
-        <div class="panel__h">
+      <details class="panel">
+        <summary>
           <span class="panel__l">F</span>
           <h2 class="panel__t">What to do next</h2>
-        </div>
+          <span class="panel__v">${steps.computational.length + steps.laboratory.length} suggested steps</span>
+        </summary>
         <div class="panel__b">
           <div class="split" style="gap:32px;align-items:start">
             <div>
@@ -1176,7 +1182,7 @@ function renderResult() {
             </div>
           </div>
         </div>
-      </section>
+      </details>
     </div>
 
     <figure class="legend">
@@ -1299,7 +1305,7 @@ function figureLegend({ parsed, pred, admet, tox, plant, mol3d, displayName, con
     : 'No precomputed conformer; the prediction uses 2D descriptors only.'}
     Molecular weight ${q(n2(parsed.descriptors.mw, 1))} Da, ${q(parsed.descriptors.heavyAtoms)} heavy atoms,
     ${q(parsed.descriptors.rings)} rings. InChIKey ${esc(parsed.inchikey || 'not computed')}.`);
-  parts.push(`<b>(C)</b> Lipinski rule of five, ${q(admet.lipinski.violations)} violation${admet.lipinski.violations === 1 ? '' : 's'};
+  parts.push(`<b>(C)</b> Lipinski rule of five ${admet.lipinski.pass ? 'satisfied' : 'not satisfied'}${admet.lipinski.violations ? ` with ${q(admet.lipinski.violations)} violation${admet.lipinski.violations === 1 ? '' : 's'}, one allowed` : ''};
     ${q(admet.others.passed)} of ${q(admet.others.total)} further rule sets satisfied. Physicochemical values
     computed with RDKit from published definitions, not from a trained ADMET model.`);
   parts.push(`<b>(D)</b> ${tox.nAlerts
