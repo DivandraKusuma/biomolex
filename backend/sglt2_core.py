@@ -17,7 +17,8 @@ from pathlib import Path
 import joblib
 import numpy as np
 from rdkit import Chem, RDLogger
-from rdkit.Chem import AllChem, MACCSkeys, rdFingerprintGenerator
+from rdkit.Chem import AllChem, Crippen, Descriptors, MACCSkeys, rdDepictor, rdFingerprintGenerator, rdMolDescriptors
+from rdkit.Chem.Draw import rdMolDraw2D
 from rdkit.Chem.MolStandardize import rdMolStandardize
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.svm import SVR
@@ -214,3 +215,121 @@ def generate_conformer_3d(smiles: str, seed: int = 42) -> dict | None:
         "n_atoms": len(atoms),
         "n_bonds": len(bonds),
     }
+
+
+_TOX_SMARTS_DEFS = [
+    ("nitroaro", "a[$([NX3](=O)=O),$([NX3+](=O)[O-])]"),
+    ("nitroali", "[CX4][$([NX3](=O)=O),$([NX3+](=O)[O-])]"),
+    ("anilin", "c[NX3;H2,H1;!$(N[!#6]);!$(NC=O)]"),
+    ("nnitroso", "[NX3][NX2]=[OX1]"),
+    ("azo", "[#6]N=N[#6]"),
+    ("hidrazin", "[NX3;!$(N=*)][NX3;!$(N=*)]"),
+    ("hidroksilamin", "[NX3][OX2H1]"),
+    ("epoksida", "[OX2r3]1[#6r3][#6r3]1"),
+    ("aziridin", "[NX3r3]1[#6r3][#6r3]1"),
+    ("aldehid", "[CX3H1](=O)[#6]"),
+    ("michael", "[C;!$(C=O)]=[C;!$(C=O)][CX3]=[OX1]"),
+    ("kuinon", "O=C1C=CC(=O)C=C1"),
+    ("kuinon-o", "O=C1C(=O)C=CC=C1"),
+    ("katekol", "[OX2H]c1ccccc1[OX2H]"),
+    ("hidrokuinon", "[OX2H]c1ccc([OX2H])cc1"),
+    ("furan", "c1ccoc1"),
+    ("tiofen", "c1ccsc1"),
+    ("alkilhalida", "[CX4][Cl,Br,I]"),
+    ("asilhalida", "[CX3](=[OX1])[F,Cl,Br,I]"),
+    ("isosianat", "[NX2]=[CX2]=[OX1,SX1]"),
+    ("sulfonilhalida", "S(=O)(=O)[F,Cl,Br,I]"),
+    ("tiourea", "[NX3][CX3](=[SX1])[NX3]"),
+    ("azida", "N=[N+]=[N-]"),
+    ("peroksida", "[OX2][OX2]"),
+    ("betalaktam", "[NX3]1[CX3](=[OX1])[CX4][CX4]1"),
+    ("pah", "c1ccc2cc3ccccc3cc2c1"),
+    ("fenantren", "c1ccc2c(c1)ccc1ccccc12"),
+    ("organofosfat", "[PX4](=[OX1])([OX2])([OX2])[OX2]"),
+    ("rodanin", "O=C1CSC(=S)N1"),
+    ("enonpanjang", "[#6]=[#6][#6]=[#6][CX3]=[OX1]"),
+]
+_TOX_QUERIES = [(k, Chem.MolFromSmarts(s)) for k, s in _TOX_SMARTS_DEFS]
+_BASIC_AMINE_Q = Chem.MolFromSmarts("[NX3;H0,H1,H2;!$(N[#6]=[O,N,S]);!$(Na);!$(N[SX4]);!$(NO)]")
+
+
+def compute_descriptors(mol) -> dict:
+    """Hitung deskriptor fisikokimia dengan kunci identik ke assets/js/chem.js."""
+    heavy = int(mol.GetNumHeavyAtoms())
+    hetero = int(rdMolDescriptors.CalcNumHeteroatoms(mol))
+    return {
+        "mw": float(Descriptors.MolWt(mol)),
+        "exactMw": float(Descriptors.ExactMolWt(mol)),
+        "logp": float(Crippen.MolLogP(mol)),
+        "mr": float(Crippen.MolMR(mol)),
+        "tpsa": float(rdMolDescriptors.CalcTPSA(mol)),
+        "hba": int(rdMolDescriptors.CalcNumHBA(mol)),
+        "hbd": int(rdMolDescriptors.CalcNumHBD(mol)),
+        "lipinskiHba": int(rdMolDescriptors.CalcNumLipinskiHBA(mol)),
+        "lipinskiHbd": int(rdMolDescriptors.CalcNumLipinskiHBD(mol)),
+        "rotb": int(rdMolDescriptors.CalcNumRotatableBonds(mol)),
+        "heavyAtoms": heavy,
+        "numAtoms": int(mol.GetNumAtoms()),
+        "heteroatoms": hetero,
+        "rings": int(rdMolDescriptors.CalcNumRings(mol)),
+        "aromaticRings": int(rdMolDescriptors.CalcNumAromaticRings(mol)),
+        "aliphaticRings": int(rdMolDescriptors.CalcNumAliphaticRings(mol)),
+        "saturatedRings": int(rdMolDescriptors.CalcNumSaturatedRings(mol)),
+        "heterocycles": int(rdMolDescriptors.CalcNumHeterocycles(mol)),
+        "spiro": int(rdMolDescriptors.CalcNumSpiroAtoms(mol)),
+        "bridgehead": int(rdMolDescriptors.CalcNumBridgeheadAtoms(mol)),
+        "stereocenters": int(rdMolDescriptors.CalcNumAtomStereoCenters(mol)),
+        "unspecifiedStereo": int(rdMolDescriptors.CalcNumUnspecifiedAtomStereoCenters(mol)),
+        "amideBonds": int(rdMolDescriptors.CalcNumAmideBonds(mol)),
+        "fractionCsp3": float(rdMolDescriptors.CalcFractionCSP3(mol)),
+        "labuteAsa": float(rdMolDescriptors.CalcLabuteASA(mol)),
+        "carbons": max(0, heavy - hetero),
+    }
+
+
+def match_tox_smarts(mol) -> dict:
+    """Cocokkan 30 pola SMARTS tanda bahaya + amina basa (identik dengan tox.js)."""
+    counts = {}
+    for key, q in _TOX_QUERIES:
+        if q is None:
+            continue
+        matches = mol.GetSubstructMatches(q)
+        if matches:
+            counts[key] = len(matches)
+    basic = bool(_BASIC_AMINE_Q is not None and mol.HasSubstructMatch(_BASIC_AMINE_Q))
+    return {"counts": counts, "basicAmine": basic}
+
+
+def draw_svg_2d(mol, width: int = 460, height: int = 350, dark: bool = False) -> str:
+    """Gambar struktur 2D SVG lewat RDKit Python untuk mode tanpa WebAssembly."""
+    try:
+        try:
+            rdDepictor.SetPreferCoordGen(True)
+        except Exception:
+            pass
+        m = Chem.Mol(mol)
+        rdDepictor.Compute2DCoords(m)
+        drawer = rdMolDraw2D.MolDraw2DSVG(width, height)
+        opts = drawer.drawOptions()
+        opts.clearBackground = False
+        opts.addStereoAnnotation = True
+        if dark:
+            opts.symbolColour = (0.94, 0.94, 0.94, 1.0)
+            opts.annotationColour = (0.61, 0.61, 0.61, 1.0)
+            opts.legendColour = (0.61, 0.61, 0.61, 1.0)
+            opts.setAtomPalette({
+                6: (0.88, 0.88, 0.88),
+                7: (0.35, 0.62, 0.95),
+                8: (0.95, 0.42, 0.42),
+                9: (0.40, 0.85, 0.60),
+                16: (0.95, 0.78, 0.25),
+                17: (0.35, 0.85, 0.45),
+                35: (0.85, 0.55, 0.30),
+                53: (0.75, 0.50, 0.90),
+                15: (0.95, 0.60, 0.25),
+            })
+        drawer.DrawMolecule(m)
+        drawer.FinishDrawing()
+        return drawer.GetDrawingText()
+    except Exception:
+        return ""

@@ -192,7 +192,9 @@ export function similarityScale({ value, bands = [], width = 520, height = 134 }
 /* ═══════════════════════════════════════ 3. horizontal bars ════════════ */
 
 export function bars({ rows, width = 540, rowH = 34, unit = '', fmt = (v) => nf(v, 3), showCI = false }) {
-  const padL = 164; const padR = 70; const padT = 4;
+  const maxLen = Math.max(0, ...rows.map((r) => String(r.label || '').length));
+  const padL = Math.min(220, Math.max(164, Math.round(maxLen * 6.8 + 18)));
+  const padR = 70; const padT = 4;
   const height = padT + rows.length * rowH + 26;
   const max = Math.max(...rows.map((r) => (showCI && r.ci_high ? r.ci_high : r.value))) * 1.05 || 1;
   const iw = width - padL - padR;

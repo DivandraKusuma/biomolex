@@ -27,11 +27,18 @@ let loading = null;
  * If `globalThis.__RDKIT__` is already set (the Node test script does this, as does
  * a page that loaded RDKit earlier), that instance is used as it stands.
  */
+export function isChemReady() {
+  return Boolean(RDKit);
+}
+
 export function initChem() {
   if (RDKit) return Promise.resolve(RDKit);
   if (globalThis.__RDKIT__) {
     RDKit = globalThis.__RDKIT__;
     return Promise.resolve(RDKit);
+  }
+  if (typeof WebAssembly === 'undefined') {
+    return Promise.reject(new Error('WebAssembly tidak tersedia di peramban ini'));
   }
   if (loading) return loading;
   loading = new Promise((resolve, reject) => {

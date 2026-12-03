@@ -75,6 +75,39 @@ def main() -> None:
     print("Blocked model download:", sec.status_code)
     assert sec.status_code in (403, 404)
 
+    # No-WASM / include_chem checks
+    q = client.post(
+        "/api/predict",
+        json={
+            "smiles": "O=c1c(O)c(-c2ccc(O)c(O)c2)oc2cc(O)cc(O)c12",
+            "include_3d": False,
+            "include_ibfi": False,
+            "include_chem": True,
+        },
+    )
+    assert q.status_code == 200
+    qd = q.get_json()
+    assert qd["salt_removed"] is False
+    assert abs(qd["descriptors"]["mw"] - 302.24) < 0.2
+    assert qd["tox_smarts"]["counts"].get("katekol") == 1
+    assert "<svg" in qd["svg"]["light"] and "<svg" in qd["svg"]["dark"]
+
+    ibu = client.post(
+        "/api/predict",
+        json={"smiles": "CC(C)Cc1ccc(cc1)C(C)C(=O)O", "include_3d": False, "include_ibfi": False, "include_chem": True},
+    )
+    assert ibu.status_code == 200
+    assert ibu.get_json()["tox_smarts"]["counts"] == {}
+
+    bchem = client.post(
+        "/api/predict/batch",
+        json={"items": [{"id": "q", "smiles": "O=c1c(O)c(-c2ccc(O)c(O)c2)oc2cc(O)cc(O)c12"}], "include_chem": True},
+    )
+    assert bchem.status_code == 200
+    brow = bchem.get_json()["results"][0]
+    assert brow["ok"] and brow["descriptors"]["heavyAtoms"] == 22 and brow["tox_smarts"]["counts"].get("katekol") == 1
+    print("No-WASM include_chem checks PASSED!")
+
     print("ALL BACKEND ASSERTIONS PASSED!")
 
 

@@ -7,10 +7,11 @@
  */
 
 import * as chem from './chem.js';
-import { Sglt2Model, formatIC50, THRESHOLDS } from './model.js';
+import { Sglt2Model, formatIC50, potencyClass, THRESHOLDS } from './model.js';
 import { computeAdmet, verificationLinks } from './admet.js';
 import { computeTox, highlightFor, ALERTS } from './tox.js';
 import { PlantIndex, STATUS_TEXT } from './plants.js';
+import { initBackend, predictViaApi, predictBatchViaApi } from './api.js';
 import { createViewer } from './viewer3d.js';
 import { onFrame, prefersReducedMotion } from './ticker.js';
 import { icon } from './icons.js';
@@ -22,10 +23,43 @@ import * as T from './interpret.js';
 const S = {
   model: null, plants: null, mol3d: null, metrics: null, names: null,
   testPreds: null, screening: null,
+  backend: { available: false, baseUrl: '', health: null },
   current: null, viewer: null, cardViewers: [], stopScan: null,
-  anchors: [], engine: 'idle', pending: null,
+  anchors: [], engine: 'idle', engineError: null, pending: null,
   batch: [], explorer: null, mode: 'single',
 };
+
+const PLANT_STATUS = {
+  ...STATUS_TEXT,
+  ibfi_found: { label: 'Found in IBFI index', tone: 'good', icon: '+' },
+  ibfi_skeleton: { label: 'IBFI skeleton match', tone: 'warn', icon: '~' },
+};
+
+function normaliseApiPrediction(apiPred) {
+  const confMap = { tinggi: 'high', sedang: 'moderate', rendah: 'low' };
+  const confidence = confMap[apiPred.confidence] ?? apiPred.confidence;
+  const neighbours = (apiPred.neighbours || []).map((n) => {
+    const id = n.id || n.label || '';
+    const hit = S.names?.[id];
+    return {
+      similarity: n.similarity,
+      id,
+      name: hit?.name || null,
+      status: hit?.status || null,
+      display: hit?.name || id,
+      named: Boolean(hit?.name),
+      pic50: n.pic50,
+      smiles: n.smiles || '',
+    };
+  });
+  return {
+    ...apiPred,
+    confidence,
+    potencyClass: potencyClass(apiPred.pic50),
+    neighbours,
+    nearest: neighbours[0] || null,
+  };
+}
 
 /** The two compounds every reading is reported against. */
 const ANCHOR_IDS = [
@@ -255,18 +289,41 @@ async function boot() {
 /** Phase two: the chemistry engine and the trained model. */
 async function loadEngine() {
   setEngineState('loading');
+  S.engineError = null;
   try {
-    await chem.initChem();
+    const [, backend] = await Promise.all([
+      chem.initChem().catch(() => null),
+      initBackend(),
+    ]);
+    S.backend = backend;
+    const hasWasm = chem.isChemReady();
+    if (!hasWasm && !backend.available) {
+      const noWasm = typeof WebAssembly === 'undefined';
+      S.engineError = noWasm
+        ? 'WebAssembly is disabled in this browser (e.g. Lockdown Mode) and the Project-SGLT2 backend is unreachable.'
+        : 'Could not load RDKit WebAssembly and the Project-SGLT2 backend is unreachable.';
+      throw new Error(S.engineError);
+    }
+
     const [model, testPreds, screening] = await Promise.all([
-      Sglt2Model.load('data/model.json'),
+      hasWasm ? Sglt2Model.load('data/model.json') : Promise.resolve(null),
       fetch('data/test_predictions.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
       fetch('data/screening_top.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
     ]);
-    model.setNames(S.names);
+    if (model) model.setNames(S.names);
     S.model = model; S.testPreds = testPreds;
     if (screening) { S.screening = screening; renderScreening(); }
     renderModel();
-    $('#foot-rdkit').textContent = `RDKit ${chem.rdkitVersion()} (WebAssembly)`;
+    if (S.backend.available) {
+      const nComp = S.backend.health?.comparison_models?.length || 0;
+      const nRef = S.backend.health?.n_reference ?? S.metrics?.dataset?.n_compounds ?? 1284;
+      $('#foot-rdkit').textContent = hasWasm
+        ? `RDKit ${chem.rdkitVersion()} + Project-SGLT2 Python API`
+        : 'Project-SGLT2 Python API (server mode, no WebAssembly)';
+      $('#foot-model').textContent = `Multi-FP MinMax-SVR + ${nComp} comparison models · ${int(nRef)} training compounds`;
+    } else {
+      $('#foot-rdkit').textContent = `RDKit ${chem.rdkitVersion()} (WebAssembly)`;
+    }
     setEngineState('ready');
     if (S.pending) { const p = S.pending; S.pending = null; p(); }
   } catch (e) {
@@ -282,7 +339,7 @@ function setEngineState(state) {
   const note = $('#engine-note');
   if (!note) return;
   note.textContent = state === 'ready' ? ''
-    : state === 'failed' ? 'The chemistry engine failed to load. Reload the page to try again.'
+    : state === 'failed' ? (S.engineError || 'The chemistry engine failed to load. Reload the page to try again.')
       : 'Preparing the chemistry engine, a few seconds on first visit.';
   note.hidden = state === 'ready';
   // the idle panel draws the calibration scale, which only exists once the model is in memory
@@ -677,7 +734,7 @@ function setMode(mode) {
 }
 
 function emptyState(kind = 'single') {
-  const anchors = S.model?.anchors ?? [];
+  const anchors = S.model?.anchors?.length ? S.model.anchors : S.anchors;
   const scale = anchors.length
     ? `<figure class="fig" style="margin:0 0 30px">
         <div style="aspect-ratio:${railW()}/172">${C.rail({
@@ -715,42 +772,126 @@ function emptyState(kind = 'single') {
 
 function release() {
   if (S.viewer) { S.viewer.destroy(); S.viewer = null; }
-  if (S.current?.parsed) chem.release(S.current.parsed);
+  if (S.current?.parsed && chem.isChemReady()) chem.release(S.current.parsed);
   S.current = null;
 }
 
-function runSingle() {
+function mergeIbfi(localPlant, ibfi) {
+  if (!ibfi) return localPlant;
+  if (localPlant && localPlant.record) return { ...localPlant, ibfi };
+  return {
+    status: ibfi.match_type === 'exact' ? 'ibfi_found' : 'ibfi_skeleton',
+    ibfi,
+  };
+}
+
+async function runSingle() {
   const smiles = $('#smiles').value.trim();
   if (!smiles) return;
-  if (!S.model) { S.pending = runSingle; return; }
+  if (!S.model && !S.backend.available) { S.pending = runSingle; return; }
   release();
-  const parsed = chem.readSmiles(smiles);
-  if (!parsed.ok) {
+
+  const renderInvalid = (errMsg, rawInput) => {
     $('#out').innerHTML = `<div class="card">
       <div class="callout callout--accent">${icon('alert')}<div>
-        <b>That SMILES could not be parsed: ${esc(parsed.error)}</b><br>
-        Input: <span class="mono">${esc(parsed.input)}</span><br>
+        <b>That SMILES could not be parsed: ${esc(errMsg)}</b><br>
+        Input: <span class="mono">${esc(rawInput)}</span><br>
         Check that brackets and ring-closure digits are paired. A parsing failure is reported as a
         failure here; it is never passed off as a prediction of inactivity.
       </div></div></div>`;
-    return;
+  };
+
+  const hasWasm = chem.isChemReady();
+  let parsed = null;
+  let pred = null;
+  let comparisons = null;
+  let consensus = null;
+  let engine = 'browser-wasm';
+  let usedFallback = false;
+  let mol3d = null;
+  let plant = null;
+
+  if (!hasWasm) {
+    $('#out').innerHTML = `<div class="card" style="padding:30px 32px">
+      <p class="lbl">Computing via Project-SGLT2 API</p>
+      <p class="note" style="margin:6px 0 0">Running Multi-FP MinMax-SVR, comparison models, ADMET descriptors, 3D conformer, and IBFI lookup on the server…</p>
+    </div>`;
+    try {
+      const apiRes = await predictViaApi(smiles, { include_3d: true, include_ibfi: true, include_chem: true });
+      parsed = {
+        ok: true,
+        input: smiles,
+        canonical: apiRes.smiles_std,
+        inchikey: apiRes.inchikey,
+        saltRemoved: Boolean(apiRes.salt_removed),
+        descriptors: apiRes.descriptors,
+        _serverTox: apiRes.tox_smarts,
+        _serverSvg: apiRes.svg,
+        _holder: null,
+      };
+      pred = normaliseApiPrediction(apiRes.prediction);
+      comparisons = apiRes.comparisons || null;
+      consensus = apiRes.consensus || null;
+      engine = apiRes.engine || 'project-sglt2-python';
+      const key3d = S.mol3d.by_inchikey[parsed.inchikey];
+      mol3d = key3d ? S.mol3d.molecules[key3d] : (apiRes.mol3d ? { ...apiRes.mol3d, dynamic: true } : null);
+      plant = S.plants ? S.plants.lookup(parsed.inchikey) : null;
+      plant = mergeIbfi(plant, apiRes.ibfi);
+    } catch (err) {
+      renderInvalid(err.message || 'Invalid SMILES', smiles);
+      return;
+    }
+  } else {
+    parsed = chem.readSmiles(smiles);
+    if (!parsed.ok) {
+      renderInvalid(parsed.error, parsed.input);
+      return;
+    }
+    plant = S.plants ? S.plants.lookup(parsed.inchikey) : null;
+    const key3d = S.mol3d.by_inchikey[parsed.inchikey];
+    mol3d = key3d ? S.mol3d.molecules[key3d] : null;
+
+    if (S.backend.available) {
+      $('#out').innerHTML = `<div class="card" style="padding:30px 32px">
+        <p class="lbl">Computing via Project-SGLT2 API</p>
+        <p class="note" style="margin:6px 0 0">Running Multi-FP MinMax-SVR, 4 comparison models${mol3d ? '' : ', 3D conformer'}, and IBFI lookup…</p>
+      </div>`;
+      try {
+        const apiRes = await predictViaApi(smiles, { include_3d: !mol3d, include_ibfi: true });
+        pred = normaliseApiPrediction(apiRes.prediction);
+        comparisons = apiRes.comparisons || null;
+        consensus = apiRes.consensus || null;
+        engine = apiRes.engine || 'project-sglt2-python';
+        if (!mol3d && apiRes.mol3d) {
+          mol3d = { ...apiRes.mol3d, dynamic: true };
+        }
+        plant = mergeIbfi(plant, apiRes.ibfi);
+      } catch (err) {
+        console.warn('Backend API failed, falling back to browser model:', err);
+        usedFallback = true;
+      }
+    }
+
+    if (!pred) {
+      pred = S.model.predict(parsed.fp);
+    }
+    if (parsed._holder === null) return;
   }
-  const pred = S.model.predict(parsed.fp);
+
   const admet = computeAdmet(parsed);
   const tox = computeTox(parsed);
-  const plant = S.plants ? S.plants.lookup(parsed.inchikey) : null;
-  const key3d = S.mol3d.by_inchikey[parsed.inchikey];
   S.current = {
-    parsed, pred, admet, tox, plant,
-    mol3d: key3d ? S.mol3d.molecules[key3d] : null,
-    highlight: null, view3d: Boolean(key3d),
+    parsed, pred, comparisons, consensus, engine, usedFallback,
+    admet, tox, plant, mol3d,
+    highlight: null, view3d: Boolean(mol3d),
   };
   renderResult();
 }
 
 function renderResult() {
-  const { parsed, pred, admet, tox, plant, mol3d, highlight, view3d } = S.current;
+  const { parsed, pred, comparisons, consensus, engine, usedFallback, admet, tox, plant, mol3d, highlight, view3d } = S.current;
   const dark = document.documentElement.dataset.theme === 'dark';
+  const hasWasm = chem.isChemReady();
   const anchors = S.anchors;
   const v = T.verdict(pred, admet, tox);
   const pot = T.potency(pred, anchors);
@@ -764,12 +905,16 @@ function renderResult() {
   const bands = measured.length && measured[0].lo > 0
     ? [{ lo: 0, hi: measured[0].lo, n: 0, mae: null }, ...measured]
     : measured;
-  const displayName = mol3d?.name || plant?.record?.compound || null;
+  const displayName = mol3d?.name || plant?.record?.compound || plant?.ibfi?.name || null;
   const ic = formatIC50(pred.ic50nM).split(' ');
+  const isPythonEngine = engine === 'project-sglt2-python';
+  const svg2d = hasWasm
+    ? chem.drawSvg(parsed, { width: 460, height: 340, dark, highlightAtoms: highlight ? highlightFor(parsed, highlight) : [] })
+    : ((dark ? parsed._serverSvg?.dark : parsed._serverSvg?.light) || '');
 
   $('#out').innerHTML = `
     <div class="callout ${v.tone === 'good' ? 'callout--accent' : ''}" style="margin-bottom:24px">
-      ${icon(v.tone === 'good' ? 'check' : 'info')}<div><b>${esc(v.text)}</b></div>
+      ${icon(v.tone === 'good' ? 'check' : 'info')}<div><b>${esc(v.text)}</b>${usedFallback ? ' <span class="fine">(Backend unreachable; computed with browser model.)</span>' : ''}</div>
     </div>
 
     <div class="plate">
@@ -779,7 +924,7 @@ function renderResult() {
         <div class="panel__h">
           <span class="panel__l">A</span>
           <h2 class="panel__t">Affinity</h2>
-          <span class="fine">against ${anchors.length} measured drugs</span>
+          <span class="fine">${isPythonEngine ? 'Project-SGLT2 Python API · ' : ''}against ${anchors.length} measured drugs</span>
         </div>
         <div class="panel__b">
           <p class="note" style="max-width:74ch;margin-bottom:24px">${esc(pot.whatIsIc50)}</p>
@@ -808,6 +953,24 @@ function renderResult() {
             ${esc(pot.meaning)} ${esc(pot.comparison)}<br><br>${esc(pot.range)}
           </div></div>
 
+          ${comparisons?.length ? `
+          <hr class="rule" style="margin:28px 0 24px">
+          <p class="lbl">Five-model consensus &middot; Project-SGLT2 Python API</p>
+          ${C.bars({
+            rows: [
+              { label: 'Multi-FP SVR (Primary)', value: pred.pic50, strong: true, note: 'Primary model (6,311 count + chirality features)' },
+              ...comparisons.map((c) => ({
+                label: c.key === 'svr_tanimoto' ? 'SVR-Tanimoto' : c.label,
+                value: c.pic50,
+                strong: false,
+                note: c.features,
+              })),
+            ],
+            width: cw(540), unit: 'pIC50', fmt: (val) => n2(val, 2),
+          })}
+          ${consensus ? `<p class="fine" style="margin-top:8px">Consensus mean pIC<sub>50</sub> ${n2(consensus.mean_pic50)} &plusmn; ${n2(consensus.std_pic50)} across ${consensus.n_models} models (range ${n2(consensus.min_pic50)}–${n2(consensus.max_pic50)}).</p>` : ''}
+          ` : ''}
+
           <hr class="rule" style="margin:32px 0 24px">
 
           <p class="lbl">How far this reading can be trusted</p>
@@ -835,7 +998,7 @@ function renderResult() {
         <div class="panel__h">
           <span class="panel__l">B</span>
           <h2 class="panel__t">Structure</h2>
-          <span class="fine">${mol3d ? 'conformer from ETKDG, optimised with MMFF94' : 'no precomputed conformer; the flat skeleton is in panel D'}</span>
+          <span class="fine">${mol3d ? (mol3d.dynamic ? 'conformer generated live via ETKDG + MMFF94' : 'conformer from ETKDG, optimised with MMFF94') : 'no precomputed conformer; the flat skeleton is in panel D'}</span>
         </div>
         <div class="panel__b">
           <div class="split" style="gap:32px;align-items:start">
@@ -926,9 +1089,11 @@ function renderResult() {
           </div>
           <div class="split" style="gap:32px;align-items:start">
             <div>
-              <div class="viewer__2d" id="v2d">${chem.drawSvg(parsed, { width: 460, height: 340, dark, highlightAtoms: highlight ? highlightFor(parsed, highlight) : [] }) || '<p class="fine">Could not draw this structure.</p>'}</div>
+              <div class="viewer__2d" id="v2d">${svg2d || '<p class="fine">Could not draw this structure.</p>'}</div>
               <p class="fine" style="margin-top:10px" id="v2d-cap">${tox.nAlerts
-                ? 'Point at an alert to mark the atoms it matched. Select it to keep the mark.'
+                ? (hasWasm
+                  ? 'Point at an alert to mark the atoms it matched. Select it to keep the mark.'
+                  : '2D structure rendered by the server (enable WebAssembly for interactive atom highlighting).')
                 : 'No pattern matched, so nothing is marked.'}</p>
             </div>
             <div>
@@ -964,7 +1129,9 @@ function renderResult() {
         </div>
         <div class="panel__b">
           ${plantBlock(plant, parsed)}
-          <div class="callout" style="margin-top:16px">${icon('info')}<div>${T.plantSummary(plant, parsed.inchikey)}</div></div>
+          <div class="callout" style="margin-top:16px">${icon('info')}<div>${plant && !plant.record && plant.ibfi
+            ? `Matched in the IBFI database as ${esc(plant.ibfi.name)}${plant.ibfi.np_class ? ` (${esc(plant.ibfi.np_class)})` : ''}, linked to ${int(plant.ibfi.species_count)} plant species${plant.ibfi.live_ok && plant.ibfi.plants?.length ? ` (${plant.ibfi.plants.slice(0, 3).map((p) => esc(p.species)).join(', ')}${plant.ibfi.plants.length > 3 ? ', …' : ''})` : ''}.`
+            : T.plantSummary(plant, parsed.inchikey)}</div></div>
         </div>
       </section>
 
@@ -1063,6 +1230,7 @@ function renderResult() {
  * the 3D viewer in panel B is never torn down.
  */
 function wireAlertHighlight(parsed, dark) {
+  if (!chem.isChemReady()) return;
   const host = $('#v2d');
   const cap = $('#v2d-cap');
   if (!host) return;
@@ -1149,10 +1317,37 @@ function figureLegend({ parsed, pred, admet, tox, plant, mol3d, displayName, con
 
 function plantBlock(plant, parsed) {
   if (!plant) return '';
-  const st = STATUS_TEXT[plant.status];
+  const st = PLANT_STATUS[plant.status] || PLANT_STATUS.not_in_index;
   const rec = plant.record;
+  const ibfi = plant.ibfi;
   const tone = st.tone === 'good' ? 'good' : st.tone === 'warn' ? 'warn' : st.tone === 'bad' ? 'bad' : '';
+  const ibfiBlock = ibfi ? `
+    <div style="${rec ? 'margin-top:20px;padding-top:18px;border-top:1px solid var(--rule)' : ''}">
+      <div class="tags" style="margin-bottom:14px">
+        ${!rec ? tag(tone, st.label) : ''}
+        ${tag('good', `IBFI #${ibfi.id}`)}
+        ${ibfi.species_count ? tag('', `${int(ibfi.species_count)} species`) : ''}
+      </div>
+      <div class="cols-2" style="align-items:start">
+        <div>
+          <p class="lbl">IBFI match</p>
+          <p style="font-size:18px;font-weight:650;letter-spacing:-.02em;margin:4px 0 2px">${esc(ibfi.name)}</p>
+          <p class="fine" style="margin:0 0 8px">${esc(ibfi.np_class || '')}</p>
+          ${ibfi.url ? `<a class="linkrow" href="${esc(ibfi.url)}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none">${icon('external')}<b>View on IBFI</b></a>` : ''}
+        </div>
+        ${ibfi.live_ok && ibfi.plants?.length ? `
+          <dl class="deflist">
+            ${ibfi.plants.slice(0, 12).map((p) => `
+              <div>
+                <dt>${esc(p.species)}</dt>
+                <dd>${p.family ? `<span class="u">${esc(p.family)}</span>` : ''}${p.part ? `<span class="u">${esc(p.part.toLowerCase())}</span>` : ''}</dd>
+              </div>`).join('')}
+          </dl>` : `<p class="fine">InChIKey <span class="mono">${esc(ibfi.inchikey || parsed.inchikey || '—')}</span></p>`}
+      </div>
+    </div>` : '';
+
   if (!rec) {
+    if (ibfiBlock) return ibfiBlock;
     return `<div class="tags">${tag(tone, st.label)}</div>
       <p class="fine" style="margin-top:10px">InChIKey <span class="mono">${esc(parsed.inchikey || '—')}</span></p>`;
   }
@@ -1175,21 +1370,24 @@ function plantBlock(plant, parsed) {
             <dd><span class="sp">${esc(p.species)}</span>${p.part ? `<span class="u">${esc(p.part.toLowerCase())}</span>` : ''}${p.indonesia ? tag('good', 'Indonesia') : tag('', 'elsewhere')}</dd>
           </div>`).join('')}
       </dl>
-    </div>`;
+    </div>${ibfiBlock}`;
 }
 
 /* ───────────────────────────────────────────────────────────── export */
 
 function record() {
-  const { parsed, pred, admet, tox, plant } = S.current;
+  const { parsed, pred, engine, admet, tox, plant } = S.current;
   const d = parsed.descriptors;
+  const st = PLANT_STATUS[plant?.status ?? 'no_key'] || PLANT_STATUS.not_in_index;
   return {
     input_smiles: parsed.input, canonical_smiles: parsed.canonical, inchikey: parsed.inchikey,
+    engine: engine || 'browser-wasm',
     predicted_pIC50: +pred.pic50.toFixed(3), predicted_IC50_nM: +pred.ic50nM.toFixed(2),
     IC50_interval_low_nM: +pred.ic50Low.toFixed(2), IC50_interval_high_nM: +pred.ic50High.toFixed(2),
     potency_class: pred.potencyClass.label,
     nearest_similarity: +pred.similarity.toFixed(3), confidence: pred.confidence,
-    nearest_compound: pred.nearest?.display ?? '', model: S.model.label,
+    nearest_compound: pred.nearest?.display ?? '',
+    model: engine === 'project-sglt2-python' ? 'Project-SGLT2 Multi-FP MinMax-SVR (count + chirality)' : (S.model?.label ?? 'browser-wasm'),
     MW_Da: +d.mw.toFixed(2), WLOGP: +d.logp.toFixed(2), TPSA_A2: +d.tpsa.toFixed(2),
     HBD: d.lipinskiHbd, HBA: d.lipinskiHba, rotatable_bonds: d.rotb, rings: d.rings,
     lipinski_violations: admet.lipinski.violations,
@@ -1200,8 +1398,10 @@ function record() {
     structural_alerts: tox?.nAlerts ?? 0,
     structural_alert_names: tox?.alerts.map((a) => a.name).join(' | ') ?? '',
     herg_screen: tox?.herg.flagged ? 'fired' : 'clear',
-    plant_source_status: STATUS_TEXT[plant?.status ?? 'no_key'].label,
-    indonesian_sources: plant?.record?.plants.filter((p) => p.indonesia).map((p) => `${p.local} (${p.species})`).join(' | ') ?? '',
+    plant_source_status: st.label,
+    indonesian_sources: plant?.record?.plants.filter((p) => p.indonesia).map((p) => `${p.local} (${p.species})`).join(' | ')
+      || plant?.ibfi?.plants?.slice(0, 10).map((p) => p.species).join(' | ')
+      || '',
     generated: new Date().toISOString(),
   };
 }
@@ -1230,7 +1430,7 @@ function loadSample() {
 }
 
 async function runBatch() {
-  if (!S.model) { S.pending = runBatch; return; }
+  if (!S.model && !S.backend.available) { S.pending = runBatch; return; }
   const file = $('#file').files?.[0];
   let items = [];
   if (file) {
@@ -1266,9 +1466,27 @@ async function runBatch() {
   if (capped) items = items.slice(0, MAX);
 
   $('#bprog').hidden = false;
+  const hasWasm = chem.isChemReady();
+  let apiResults = null;
+  let apiErrMsg = null;
+  if (S.backend.available) {
+    $('#bbar').style.width = '20%';
+    $('#bstat').textContent = `Sending ${items.length} compounds to Project-SGLT2 backend…`;
+    try {
+      const resp = await predictBatchViaApi(items, { include_chem: !hasWasm });
+      if (Array.isArray(resp.results) && resp.results.length === items.length) {
+        apiResults = resp.results;
+      }
+    } catch (err) {
+      console.warn('Batch API failed:', err);
+      apiErrMsg = err.message || 'Backend API error';
+    }
+  }
+
   const out = [];
   for (let i = 0; i < items.length; i += 1) {
-    out.push(analyseOne(items[i]));
+    const row = apiResults ? apiResults[i] : (apiErrMsg ? { ok: false, error: apiErrMsg } : null);
+    out.push(analyseOne(items[i], row));
     if (i % 10 === 0 || i === items.length - 1) {
       $('#bbar').style.width = `${((i + 1) / items.length) * 100}%`;
       $('#bstat').textContent = `${i + 1} of ${items.length}`;
@@ -1280,11 +1498,29 @@ async function runBatch() {
   renderBatch(capped ? MAX : null);
 }
 
-function analyseOne({ id, name, smiles }) {
-  const parsed = chem.readSmiles(smiles);
-  if (!parsed.ok) return { ok: false, id, name, smiles, error: parsed.error };
+function analyseOne({ id, name, smiles }, apiRow = null) {
+  const hasWasm = chem.isChemReady();
+  let parsed = null;
+  if (hasWasm) {
+    parsed = chem.readSmiles(smiles);
+    if (!parsed.ok) return { ok: false, id, name, smiles, error: parsed.error };
+  } else {
+    if (!apiRow || !apiRow.ok) {
+      return { ok: false, id, name, smiles, error: apiRow?.error || 'Failed to process on server' };
+    }
+    parsed = {
+      ok: true,
+      input: smiles,
+      canonical: apiRow.smiles_std,
+      inchikey: apiRow.inchikey,
+      descriptors: apiRow.descriptors,
+      _serverTox: apiRow.tox_smarts,
+      _holder: null,
+    };
+  }
   try {
-    const pred = S.model.predict(parsed.fp);
+    const useApi = apiRow && apiRow.ok && apiRow.prediction;
+    const pred = useApi ? normaliseApiPrediction(apiRow.prediction) : S.model.predict(parsed.fp);
     const admet = computeAdmet(parsed);
     const tox = computeTox(parsed);
     const plant = S.plants ? S.plants.lookup(parsed.inchikey) : null;
@@ -1300,10 +1536,10 @@ function analyseOne({ id, name, smiles }) {
       logS: admet.solubility.logS, nAlerts: tox?.nAlerts ?? 0,
       alerts: tox?.alerts.map((a) => a.name).join(' | ') ?? '',
       herg: tox?.herg.flagged ? 'fired' : 'clear',
-      plantStatus: plant ? STATUS_TEXT[plant.status].label : '—',
+      plantStatus: plant ? (PLANT_STATUS[plant.status] || PLANT_STATUS.not_in_index).label : '—',
       plantsId: plant?.record?.plants.filter((p) => p.indonesia).map((p) => p.local || p.species).join(' | ') ?? '',
     };
-  } finally { chem.release(parsed); }
+  } finally { if (hasWasm) chem.release(parsed); }
 }
 
 const BATCH_EXPORT = [
@@ -1411,7 +1647,7 @@ function renderBatch(capped) {
 
   $('#b-csv').addEventListener('click', () => download(`biomolex-batch-${today()}.csv`, toCsv(S.batch, BATCH_EXPORT)));
   $('#b-json').addEventListener('click', () => download(`biomolex-batch-${today()}.json`,
-    JSON.stringify({ model: S.model?.label, generated: new Date().toISOString(), results: S.batch }, null, 2), 'application/json'));
+    JSON.stringify({ model: S.model?.label ?? 'Project-SGLT2 Python API', generated: new Date().toISOString(), results: S.batch }, null, 2), 'application/json'));
 }
 
 /* ═════════════════════════════════════════════════════ SCREENING ═════ */

@@ -1,0 +1,9 @@
+.git
+.venv
+node_modules
+__pycache__
+*.pyc
+results/
+data/NaturalCompounds_COCONUT.csv
+data/COCONUT_cleaned.csv
+biomolex/

@@ -106,13 +106,25 @@ function levelFromScore(score) {
  */
 export function computeTox(parsed) {
   const mol = parsed?._holder?.mol;
-  const d = parsed.descriptors;
-  if (!mol) return null;
+  const serverTox = parsed?._serverTox;
+  const d = parsed?.descriptors;
+  if (!mol && !serverTox) return null;
 
-  const hits = matchSmarts(mol, ALERTS.map((a) => a.smarts));
-  const found = ALERTS
-    .filter((a) => hits.has(a.smarts))
-    .map((a) => ({ ...a, count: hits.get(a.smarts) }));
+  let found;
+  let basic;
+  if (mol) {
+    const hits = matchSmarts(mol, ALERTS.map((a) => a.smarts));
+    found = ALERTS
+      .filter((a) => hits.has(a.smarts))
+      .map((a) => ({ ...a, count: hits.get(a.smarts) }));
+    basic = matchSmarts(mol, [BASIC_AMINE]).size > 0;
+  } else {
+    const counts = serverTox.counts || {};
+    found = ALERTS
+      .filter((a) => counts[a.key] > 0)
+      .map((a) => ({ ...a, count: counts[a.key] }));
+    basic = Boolean(serverTox.basicAmine);
+  }
 
   // score per endpoint = summed severity weight of the alerts that map to it
   const endpoints = ENDPOINTS.map((e) => {
@@ -125,7 +137,6 @@ export function computeTox(parsed) {
   const overall = levelFromScore(totalSeverity);
 
   // heuristik hERG: amina basa + lipofilisitas tinggi + MW cukup besar
-  const basic = matchSmarts(mol, [BASIC_AMINE]).size > 0;
   const hergFactors = [];
   if (basic) hergFactors.push('basic nitrogen present');
   if (d.logp > 3.7) hergFactors.push(`WLOGP ${d.logp.toFixed(2)} above 3.7`);

@@ -30,8 +30,11 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 from rdkit import Chem
 
 from backend.sglt2_core import (
+    compute_descriptors,
+    draw_svg_2d,
     generate_conformer_3d,
     load_project_model,
+    match_tox_smarts,
     morgan_bits,
     multi_fp,
     standardize,
@@ -366,19 +369,27 @@ def api_predict():
     if body.get("include_3d", True):
         mol3d = _cached_conformer_3d(smiles_std)
 
-    return jsonify(
-        {
-            "ok": True,
-            "engine": "project-sglt2-python",
-            "smiles_std": smiles_std,
-            "inchikey": inchikey,
-            "prediction": pred,
-            "comparisons": comparisons,
-            "consensus": consensus,
-            "ibfi": ibfi_info,
-            "mol3d": mol3d,
+    payload = {
+        "ok": True,
+        "engine": "project-sglt2-python",
+        "smiles_std": smiles_std,
+        "inchikey": inchikey,
+        "salt_removed": "." in smiles,
+        "prediction": pred,
+        "comparisons": comparisons,
+        "consensus": consensus,
+        "ibfi": ibfi_info,
+        "mol3d": mol3d,
+    }
+    if body.get("include_chem", False):
+        payload["descriptors"] = compute_descriptors(mol)
+        payload["tox_smarts"] = match_tox_smarts(mol)
+        payload["svg"] = {
+            "light": draw_svg_2d(mol, dark=False),
+            "dark": draw_svg_2d(mol, dark=True),
         }
-    )
+
+    return jsonify(payload)
 
 
 @app.route("/api/predict/batch", methods=["POST", "OPTIONS"])
@@ -391,6 +402,7 @@ def api_predict_batch():
         return jsonify({"ok": False, "error": "Daftar senyawa kosong"}), 400
     items = items[:2000]
 
+    include_chem = bool(body.get("include_chem", False))
     results = [None] * len(items)
     valid_idx = []
     valid_mfp = []
@@ -416,7 +428,7 @@ def api_predict_batch():
         valid_idx.append(idx)
         valid_mfp.append(multi_fp(mol))
         valid_bit.append(morgan_bits(mol))
-        valid_meta.append((s_std, ik))
+        valid_meta.append((s_std, ik, mol if include_chem else None))
 
     if valid_idx:
         X_mfp = np.vstack(valid_mfp)
@@ -429,19 +441,23 @@ def api_predict_batch():
             comp_preds[m["key"]] = m["estimator"].predict(X_bit)
 
         for row_i, orig_i in enumerate(valid_idx):
-            s_std, ik = valid_meta[row_i]
+            s_std, ik, mol_obj = valid_meta[row_i]
             pred = STATE.build_prediction(float(main_preds[row_i]), sim_mat[row_i])
             comp_map = {
                 key: round(float(max(2.0, min(12.0, float(arr[row_i])))), 4)
                 for key, arr in comp_preds.items()
             }
-            results[orig_i] = {
+            row_out = {
                 "ok": True,
                 "smiles_std": s_std,
                 "inchikey": ik,
                 "prediction": pred,
                 "comparisons": comp_map,
             }
+            if include_chem and mol_obj is not None:
+                row_out["descriptors"] = compute_descriptors(mol_obj)
+                row_out["tox_smarts"] = match_tox_smarts(mol_obj)
+            results[orig_i] = row_out
 
     return jsonify({"ok": True, "engine": "project-sglt2-python", "results": results})
 

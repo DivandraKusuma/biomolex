@@ -98,14 +98,14 @@ export function backendState() {
   return { ...state };
 }
 
-export async function predictViaApi(smiles, { include_3d = true, include_ibfi = true } = {}) {
+export async function predictViaApi(smiles, { include_3d = true, include_ibfi = true, include_chem = false } = {}) {
   if (!state.available) throw new Error('Backend tidak aktif');
   const { ok, status, data } = await fetchJsonWithTimeout(
     `${state.baseUrl}/api/predict`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ smiles, include_3d, include_ibfi }),
+      body: JSON.stringify({ smiles, include_3d, include_ibfi, include_chem }),
     },
     12000,
   );
@@ -117,14 +117,14 @@ export async function predictViaApi(smiles, { include_3d = true, include_ibfi = 
   return data;
 }
 
-export async function predictBatchViaApi(items) {
+export async function predictBatchViaApi(items, { include_chem = false } = {}) {
   if (!state.available) throw new Error('Backend tidak aktif');
   const { ok, status, data } = await fetchJsonWithTimeout(
     `${state.baseUrl}/api/predict/batch`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items }),
+      body: JSON.stringify({ items, include_chem }),
     },
     60000,
   );
